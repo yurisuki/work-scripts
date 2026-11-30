@@ -12,8 +12,6 @@ PRESERVE = {
     '.config/hypr/hyprland-gui.lua',
     '.config/hypr/fingerprint.conf',
     '.config/waybar/weather.json', '.local/share/backgrounds/current-wallpaper.webp',
-    # Qalculate rewrites this on every run (version, geometry and calculation history).
-    '.config/qalculate/qalculate-qt.cfg',
 }
 OBSOLETE = (
     '.scripts/toggle-dropdown-terminal.sh', '.scripts/install-hyprland.sh',
