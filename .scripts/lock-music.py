@@ -97,7 +97,7 @@ def label(data, field):
         return ''
     if field in ('title', 'artist'):
         text = ' '.join(data.get(field, '').split())
-        limit = 32 if field == 'title' else 44
+        limit = 26 if field == 'title' else 36
         return html.escape(text if len(text) <= limit else text[:limit - 1] + '…')
     return {'previous': '󰒮', 'next': '󰒭',
             'play': '󰏤' if data.get('playing') else '󰐊',

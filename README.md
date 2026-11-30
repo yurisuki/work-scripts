@@ -162,6 +162,12 @@ enabled. The indicator checks keyboard LEDs every 250 ms. The top-left status
 line (battery, Wi-Fi, volume and brightness) is refreshed every five seconds
 while locked, so charging state and levels do not freeze at lock time.
 
+`hypr-lock.sh` precomputes the static labels and a small lock-only wallpaper, then
+starts Hyprlock with the generated config. The clock, caps lock, status,
+notifications, tasks, music and artwork stay live. The clock uses Stencilia by
+Manfred Klein (100 % free, https://www.dafont.com/stencilia.font), stored as
+`.local/share/fonts/Stencilia.ttf` with its family name normalized to `Stencilia`.
+
 ## Fingerprint login and lock
 
 Fingerprint support is optional. Without a working reader, Hyprlock and login use
