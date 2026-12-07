@@ -4,6 +4,8 @@ set -euo pipefail
 
 mode=${1:-full}
 [[ $mode == full || $mode == window || $mode == area || $mode == stop ]] || exit 2
+# Optional second argument "audio" records the default output as well.
+audio=${2:-}
 
 recorder=$(command -v wf-recorder || true)
 if [[ -z $recorder && -x $HOME/.local/bin/wf-recorder ]]; then
@@ -109,6 +111,16 @@ file="$videos/recording-$(date +%Y%m%d-%H%M%S).mp4"
 args=(-f "$file")
 [[ -n $output ]] && args+=(-o "$output")
 [[ -n $geometry ]] && args+=(-g "$geometry")
+if [[ $audio == audio ]]; then
+    # wf-recorder's default audio device aborts on this PipeWire setup; the
+    # monitor of the default sink records what is playing and works.
+    sink=$(pactl get-default-sink 2>/dev/null || true)
+    if [[ -n $sink ]]; then
+        args+=("--audio=$sink.monitor")
+    else
+        args+=(-a)
+    fi
+fi
 
 log=$(mktemp)
 notify-send --app-name 'Recording' --icon="$icon" 'Recording started' 'Stop it with Super+Shift+S.' || true

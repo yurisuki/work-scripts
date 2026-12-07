@@ -321,11 +321,13 @@ Settings are in `~/.config/sioyek/prefs_user.config`; shortcuts are in
 
 Super+Shift+S (or Super+Shift+Print) opens a two-column capture menu: screenshots
 on the left, video recording on the right. The rows are Full screen, Window and
-Area; Enter picks the row, while Shift+Enter opens the screenshot editor (Swappy)
-instead. Full screen captures the monitor under the mouse pointer. Recording uses
-wf-recorder and saves mp4 files to `~/Videos`. While a recording runs, the same
-shortcut stops it and the menu is not shown; the recording indicator in the Waybar
-bar also stops it on click.
+Area. Enter picks the row, Shift+Enter opens the screenshot editor (Swappy) or,
+on a recording row, records with audio, and Ctrl+Enter saves a screenshot
+directly to `~/Pictures/Screenshots`. Full screen captures the monitor under the
+mouse pointer. Recording uses wf-recorder and saves mp4 files to `~/Videos`;
+audio recordings capture the monitor of the default audio output. While a
+recording runs, the same shortcut stops it and the menu is not shown; the
+recording indicator in the Waybar bar also stops it on click.
 
 Workspaces 1–5 stay visible; 6–10 appear when selected or occupied. Click audio for
 Wiremix and the clock for Calcure. The music module pauses on click; scrolling it

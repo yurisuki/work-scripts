@@ -46,20 +46,32 @@ choice=$(
         -p 'Capture' \
         -kb-accept-alt '' \
         -kb-custom-3 'Shift+Return,Shift+KP_Enter' \
-        -mesg 'Enter  Select    ·    Shift+Enter  Edit screenshot    ·    Esc  Close'
+        -kb-custom-4 'Control+Return,Control+KP_Enter' \
+        -mesg 'Enter  Select    ·    Shift+Enter  Edit / record with audio    ·    Ctrl+Enter  Save    ·    Esc  Close'
 ) || status=$?
 
 # Let rofi's closing animation finish before the capture/selection begins.
 sleep 1
 
-# rofi returns 12 for kb-custom-3 (Shift+Enter). Keep the selected target.
+# rofi returns 12 for kb-custom-3 (Shift+Enter): edit a screenshot, or start a
+# recording with audio when the selected row is a recording.
 if [[ $status -eq 12 ]]; then
+    case "$choice" in
+        record-*) exec "$HOME/.scripts/hypr-record.sh" "${choice#record-}" audio ;;
+    esac
     case "$choice" in
         *-full)   target=full ;;
         *-window) target=window ;;
         *)        target=area ;;
     esac
     exec "$HOME/.scripts/hypr-screenshot.sh" edit "$target"
+fi
+# rofi returns 13 for kb-custom-4 (Ctrl+Enter): save a screenshot to a file.
+if [[ $status -eq 13 ]]; then
+    case "$choice" in
+        screenshot-*) exec "$HOME/.scripts/hypr-screenshot.sh" save "${choice#screenshot-}" ;;
+    esac
+    exit 0
 fi
 [[ $status -eq 0 ]] || exit 0
 

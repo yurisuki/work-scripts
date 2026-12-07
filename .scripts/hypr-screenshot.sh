@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mode=${1:-copy}
-[[ $mode == copy || $mode == edit ]] || exit 2
+[[ $mode == copy || $mode == edit || $mode == save ]] || exit 2
 target=${2:-area}
 [[ $target == area || $target == window || $target == full ]] || exit 2
 runtime=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}
@@ -121,6 +121,19 @@ SCREENSHOT_SAVE_DIR="$(xdg-user-dir PICTURES)/Screenshots"
 export SCREENSHOT_SAVE_DIR
 if [[ $mode == edit ]]; then
     swappy -f "$file" 9>&-
+elif [[ $mode == save ]]; then
+    # Save directly to the screenshots folder, no clipboard or editor involved.
+    dest_dir="$(xdg-user-dir PICTURES)/Screenshots"
+    mkdir -p -- "$dest_dir" 2>/dev/null || exit 0
+    dest="$dest_dir/screenshot-$(date +%Y%m%d-%H%M%S).png"
+    mv -- "$file" "$dest"
+    file=
+    (
+        icon="$HOME/.local/share/device-notifications/icons/screenshot-copied.svg"
+        action=$(notify-send --app-name Screenshot --icon "$icon" \
+            --action 'default=Open folder' 'Screenshot saved' "$dest" 2>/dev/null) || exit 0
+        [[ $action == default ]] && exec kitty --title superfile -e spf "$dest_dir"
+    ) 9>&- >/dev/null 2>&1 &
 else
     wl-copy --type image/png < "$file" 9>&-
     notify_screenshot "$preview" "$(xdg-user-dir PICTURES)/Screenshots"
