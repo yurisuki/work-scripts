@@ -46,7 +46,21 @@ if [[ ! -x $recorder ]]; then
 fi
 
 geometry=
+output=
 case $mode in
+    full)
+        # A geometry spanning several outputs is rejected by wf-recorder, so
+        # full screen records the monitor under the pointer (fallback: the
+        # focused one).
+        cursor=$(hyprctl cursorpos 2>/dev/null || true)
+        read -r cx cy <<< "${cursor//,/ }" || true
+        if [[ ${cx:-} =~ ^-?[0-9]+$ && ${cy:-} =~ ^-?[0-9]+$ ]]; then
+            output=$(hyprctl -j monitors | jq -r --argjson cx "$cx" --argjson cy "$cy" '
+                .[] | select(.x <= $cx and $cx < .x + .width and .y <= $cy and $cy < .y + .height) | .name
+            ' | head -n 1)
+        fi
+        [[ -n $output ]] || output=$(hyprctl -j monitors | jq -r '.[] | select(.focused) | .name')
+        ;;
     window)
         monitors=$(hyprctl -j monitors)
         clients=$(hyprctl -j clients)
@@ -67,16 +81,39 @@ case $mode in
 esac
 [[ -z $geometry ]] || [[ $geometry =~ ^[0-9]+,[0-9]+\ [0-9]+x[0-9]+$ ]] || exit 0
 
+# Without -o, wf-recorder asks interactively which output to capture when the
+# geometry covers more than one. Pick the output under the capture centre.
+if [[ -z $output && -n $geometry ]]; then
+    read -r gx gy gwh <<< "${geometry//,/ }"
+    gw=${gwh%x*}
+    gh=${gwh#*x}
+    cx=$((gx + gw / 2))
+    cy=$((gy + gh / 2))
+    output=$(hyprctl -j monitors | jq -r --argjson cx "$cx" --argjson cy "$cy" '
+        .[] | select(.x <= $cx and $cx < .x + .width and .y <= $cy and $cy < .y + .height) | .name
+    ' | head -n 1)
+fi
+
 videos=$(xdg-user-dir VIDEOS 2>/dev/null || true)
 [[ -n $videos && -d $videos ]] || videos="$HOME/Videos"
 mkdir -p "$videos"
 file="$videos/recording-$(date +%Y%m%d-%H%M%S).mp4"
 
 args=(-f "$file")
+[[ -n $output ]] && args+=(-o "$output")
 [[ -n $geometry ]] && args+=(-g "$geometry")
 
+log=$(mktemp)
 notify-send --app-name 'Recording' --icon="$icon" 'Recording started' 'Stop it with Super+Shift+S.' || true
-"$recorder" "${args[@]}" >/dev/null 2>&1 &
+"$recorder" "${args[@]}" >/dev/null 2>"$log" &
 pid=$!
-wait "$pid" || true
-notify_folder "$icon_done" 'Recording' 'Video saved' "$file" "$videos"
+if wait "$pid"; then
+    rm -f -- "$log"
+    notify_folder "$icon_done" 'Recording' 'Video saved' "$file" "$videos"
+else
+    error=$(tail -n 3 "$log" 2>/dev/null | tr '\n' ' ')
+    rm -f -- "$log" "$file"
+    notify-send --app-name 'Recording' --icon="$icon" 'Recording failed' \
+        "${error:-wf-recorder exited with an error}" || true
+    exit 1
+fi
