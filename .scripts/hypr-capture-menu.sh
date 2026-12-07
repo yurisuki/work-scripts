@@ -8,20 +8,41 @@ if pgrep -x wf-recorder >/dev/null 2>&1; then
     exec "$HOME/.scripts/hypr-record.sh" stop
 fi
 
-rofi_menu() {
-    rofi -no-config -theme "$HOME/.config/rofi/violet-night-dmenu.rasi" "$@"
+# Dva sloupce: vlevo screenshoty, vpravo nahrávání. Vlastní téma s columns: 2.
+rofi_capture() {
+    rofi -no-config -theme "$HOME/.config/rofi/violet-night-capture.rasi" "$@"
+}
+
+# Header rows sit above each column. They are nonselectable (Enter does
+# nothing) and marked active so the theme can hide the highlight when rofi's
+# navigation lands on them; -selected-row starts on the first real action.
+header() {
+    printf '%b\n' "$1\0nonselectable\x1ftrue\x1factive\x1ftrue\x1fdisplay\x1f<span foreground=\"#cf5aff\" font_weight=\"bold\">$2</span>"
 }
 
 status=0
+# Only the action icon is shown; the target word says the rest. rofi fills the
+# grid column-major: the first four entries go down the left column
+# (Capture header + screenshots), the next four down the right one
+# (Video header + recordings).
+# \0display keeps the short label while the line itself stays a unique value
+# (screenshot-full, record-window, ...) that the cases below match on. printf
+# must use %b: rofi needs real NUL/0x1f separators, not the literal text "\0".
 choice=$(
-    printf '%s\n' \
-        'Take a screenshot · full screen' \
-        'Take a screenshot · select window' \
-        'Take a screenshot · select area' \
-        'Record video · full screen' \
-        'Record video · select window' \
-        'Record video · select area' |
-        rofi_menu -dmenu -i \
+    {
+        header hdr-shot 'Capture'
+        printf '%b\n' \
+            'screenshot-full\0display\x1f󰹑  Full screen' \
+            'screenshot-window\0display\x1f󰹑  Window' \
+            'screenshot-area\0display\x1f󰹑  Area'
+        header hdr-rec 'Video'
+        printf '%b\n' \
+            'record-full\0display\x1f󰕧  Full screen' \
+            'record-window\0display\x1f󰕧  Window' \
+            'record-area\0display\x1f󰕧  Area'
+    } |
+        rofi_capture -dmenu -i -format p -markup-rows \
+        -selected-row 1 \
         -p 'Capture' \
         -kb-accept-alt '' \
         -kb-custom-3 'Shift+Return,Shift+KP_Enter' \
@@ -34,19 +55,19 @@ sleep 1
 # rofi returns 12 for kb-custom-3 (Shift+Enter). Keep the selected target.
 if [[ $status -eq 12 ]]; then
     case "$choice" in
-        *'full screen') target=full ;;
-        *'window')      target=window ;;
-        *)              target=area ;;
+        *-full)   target=full ;;
+        *-window) target=window ;;
+        *)        target=area ;;
     esac
     exec "$HOME/.scripts/hypr-screenshot.sh" edit "$target"
 fi
 [[ $status -eq 0 ]] || exit 0
 
 case "$choice" in
-    'Take a screenshot · full screen')   exec "$HOME/.scripts/hypr-screenshot.sh" copy full ;;
-    'Take a screenshot · select window') exec "$HOME/.scripts/hypr-screenshot.sh" copy window ;;
-    'Take a screenshot · select area')   exec "$HOME/.scripts/hypr-screenshot.sh" copy area ;;
-    'Record video · full screen')        exec "$HOME/.scripts/hypr-record.sh" full ;;
-    'Record video · select window')      exec "$HOME/.scripts/hypr-record.sh" window ;;
-    'Record video · select area')        exec "$HOME/.scripts/hypr-record.sh" area ;;
+    screenshot-full)   exec "$HOME/.scripts/hypr-screenshot.sh" copy full ;;
+    screenshot-window) exec "$HOME/.scripts/hypr-screenshot.sh" copy window ;;
+    screenshot-area)   exec "$HOME/.scripts/hypr-screenshot.sh" copy area ;;
+    record-full)       exec "$HOME/.scripts/hypr-record.sh" full ;;
+    record-window)     exec "$HOME/.scripts/hypr-record.sh" window ;;
+    record-area)       exec "$HOME/.scripts/hypr-record.sh" area ;;
 esac

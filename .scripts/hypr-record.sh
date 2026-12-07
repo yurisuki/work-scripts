@@ -5,7 +5,10 @@ set -euo pipefail
 mode=${1:-full}
 [[ $mode == full || $mode == window || $mode == area || $mode == stop ]] || exit 2
 
-recorder="$HOME/.local/bin/wf-recorder"
+recorder=$(command -v wf-recorder || true)
+if [[ -z $recorder && -x $HOME/.local/bin/wf-recorder ]]; then
+    recorder="$HOME/.local/bin/wf-recorder"
+fi
 icon_dir="$HOME/.local/share/device-notifications/icons"
 icon="$icon_dir/recording.svg"
 icon_done="$icon_dir/recording-done.svg"
