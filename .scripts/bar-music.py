@@ -11,6 +11,12 @@ import gi
 gi.require_version('Playerctl', '2.0')
 from gi.repository import GLib, Playerctl
 
+try:
+    from bar_watch import Emitter, run
+except ModuleNotFoundError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from bar_watch import Emitter, run
+
 STATE = Path(os.environ['XDG_RUNTIME_DIR']) / 'violet-music-player.json'
 
 
@@ -117,10 +123,9 @@ def watch(role):
     # would prevent prev/next buttons from appearing on secondary monitors.
     manager = Playerctl.PlayerManager()
     seen = set()
-    last = None
+    emitter = Emitter(ensure_ascii=False)
 
     def update(*_):
-        nonlocal last
         player = select_player(manager.props.players, seen)
         if role == 'title':
             data = {'player': player.props.player_instance if player else None}
@@ -131,10 +136,7 @@ def watch(role):
             data = render(player, role)
         except GLib.Error:
             data = render(None, role)
-        line = json.dumps(data, ensure_ascii=False)
-        if line != last:
-            print(line, flush=True)
-            last = line
+        emitter.emit(data)
 
     def heartbeat():
         update()
@@ -194,15 +196,15 @@ def control(action):
         return
 
 
+def main():
+    if len(sys.argv) == 3 and sys.argv[1] == 'watch' and sys.argv[2] in ('title', 'previous', 'next'):
+        watch(sys.argv[2])
+    elif len(sys.argv) == 2 and (sys.argv[1] in ('play-pause', 'previous', 'next')
+                                 or sys.argv[1].startswith('seek:')):
+        control(sys.argv[1])
+    else:
+        raise SystemExit('Usage: bar-music.py watch title|previous|next OR play-pause|previous|next|seek:SECONDS')
+
+
 if __name__ == '__main__':
-    try:
-        if len(sys.argv) == 3 and sys.argv[1] == 'watch' and sys.argv[2] in ('title', 'previous', 'next'):
-            watch(sys.argv[2])
-        elif len(sys.argv) == 2 and (sys.argv[1] in ('play-pause', 'previous', 'next')
-                                     or sys.argv[1].startswith('seek:')):
-            control(sys.argv[1])
-        else:
-            raise SystemExit('Usage: bar-music.py watch title|previous|next OR play-pause|previous|next|seek:SECONDS')
-    except BrokenPipeError:
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-        sys.exit(0)
+    run(main)

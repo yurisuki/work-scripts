@@ -45,7 +45,8 @@
     "format": "{text}",
     "restart-interval": 2,
     "exec-on-event": false,
-    "on-click": "~/.scripts/hypr-record.sh stop"
+    "on-click": "~/.scripts/hypr-record.sh stop",
+    "on-click-right": "kitty --title superfile -e spf \"$HOME/Videos\""
   },
   "custom/ticktick": {
     "exec": "~/.scripts/bar-ticktick.py",
