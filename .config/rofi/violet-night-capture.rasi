@@ -20,13 +20,24 @@ window {
     border-radius: 14px;
     background-color: @bg;
 }
-// Keep the list as the only child: rofi collapses the grid to one column
-// as soon as an inputbar or message widget is present.
-mainbox { padding: 18px; spacing: 12px; children: [listview]; }
-listview { lines: 4; columns: 2; spacing: 12px; fixed-height: true; }
+// fixed-columns keeps the two-column grid even with the inputbar and message
+// present; without it rofi collapses the list to a single column.
+mainbox { padding: 18px; spacing: 12px; children: [inputbar, listview, message]; }
+inputbar {
+    padding: 12px;
+    spacing: 12px;
+    background-color: @surface;
+    border-radius: 8px;
+    children: [prompt, entry];
+}
+prompt { text-color: @accent; font: "JetBrainsMono Nerd Font Bold 11"; }
+entry { placeholder: ""; placeholder-color: @muted; expands: true; }
+listview { lines: 4; columns: 2; spacing: 12px; fixed-height: true; fixed-columns: true; }
 element { padding: 14px 16px; spacing: 12px; border-radius: 8px; }
 element selected.normal { background-color: @selected; text-color: @accent; }
 // Header rows are 'active': when navigation lands on them, keep the row
 // looking like a label instead of a selected entry.
 element selected.active { background-color: transparent; text-color: @muted; }
 element-text { vertical-align: 0.5; horizontal-align: 0.0; }
+message { padding: 8px 2px 0; }
+textbox { font: "Inter 9"; text-color: @muted; }
