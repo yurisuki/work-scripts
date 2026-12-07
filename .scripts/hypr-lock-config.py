@@ -36,7 +36,6 @@ def weather_lines():
 
 def main():
     jobs = {
-        'DATE': lambda: run(['date', '+%A, %d %B']),
         'WEATHER': weather_lines,
         'ART': lambda: run([str(SCRIPTS / 'lock-music.py'), 'art'], timeout=5)
                       or str(HOME / '.cache/violet-lock-music/empty.png'),

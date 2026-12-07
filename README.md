@@ -298,7 +298,8 @@ Settings are in `~/.config/sioyek/prefs_user.config`; shortcuts are in
 | Super+T                           | Open the text template picker         |
 | Super+U                           | Open TickTick TUI in Kitty            |
 | Print / Super+S                   | Copy screenshot selection to clipboard |
-| Super+Print / Super+Shift+S       | Annotate screenshot in Swappy         |
+| Super+Print                       | Annotate screenshot in Swappy        |
+| Super+Shift+S / Super+Shift+Print | Screenshot and recording menu        |
 | Alt+Print / Super+Alt+S           | Click a window to copy its screenshot |
 | Super+Alt+Print / Super+Alt+Shift+S | Click a window to annotate in Swappy |
 | Super+Shift+E                     | Search emoji and copy to clipboard   |
@@ -317,6 +318,14 @@ Settings are in `~/.config/sioyek/prefs_user.config`; shortcuts are in
 | Super+B                           | Bluetooth settings (bluetui)          |
 | Super+Shift+B                     | Toggle bar                           |
 | Super+Shift+N                     | Toggle night light (4000 K)          |
+
+Super+Shift+S (or Super+Shift+Print) opens a two-column capture menu: screenshots
+on the left, video recording on the right. The rows are Full screen, Window and
+Area; Enter picks the row, while Shift+Enter opens the screenshot editor (Swappy)
+instead. Full screen captures the monitor under the mouse pointer. Recording uses
+wf-recorder and saves mp4 files to `~/Videos`. While a recording runs, the same
+shortcut stops it and the menu is not shown; the recording indicator in the Waybar
+bar also stops it on click.
 
 Workspaces 1–5 stay visible; 6–10 appear when selected or occupied. Click audio for
 Wiremix and the clock for Calcure. The music module pauses on click; scrolling it
@@ -460,7 +469,7 @@ Manually entered text is inserted verbatim. The copy notification names the sour
 (system clipboard, typed text, or empty). Newlines and literal backslashes are
 preserved; template contents are never executed as code.
 
-Screenshots: `Print` or `Super+S` copies a selected area without saving a file. `Super+Print` or `Super+Shift+S`
+Screenshots: `Print` or `Super+S` copies a selected area without saving a file. `Super+Print`
 opens the selection in Swappy with its tool panel visible. Draw arrows, text or
 shapes; toggle transparency (`T`) for highlighting. `Ctrl+C` copies the edited
 image and closes the editor; `Ctrl+S` explicitly saves to the Pictures/Screenshots
