@@ -39,6 +39,14 @@
     "restart-interval": 2,
     "exec-on-event": false
   },
+  "custom/recording": {
+    "exec": "~/.scripts/bar-recording.py",
+    "return-type": "json",
+    "format": "{text}",
+    "restart-interval": 2,
+    "exec-on-event": false,
+    "on-click": "~/.scripts/hypr-record.sh stop"
+  },
   "custom/ticktick": {
     "exec": "~/.scripts/bar-ticktick.py",
     "return-type": "json",
@@ -51,7 +59,7 @@
   "hyprland/window": {
     "format": "{}",
     "max-length": 30,
-    "separate-outputs": true
+    "separate-outputs": false
   },
   "clock": {
     "format": "{:L%a  %d %b  ·  %H:%M}",
@@ -306,6 +314,7 @@
     "orientation": "horizontal",
     "modules": [
       "custom/capslock",
+      "custom/recording",
       "network",
       "custom/internet",
       "pulseaudio",
