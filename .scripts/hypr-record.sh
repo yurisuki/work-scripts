@@ -23,7 +23,7 @@ notify_folder() {
             --action 'default=Open folder' "$title" "$message" 2>/dev/null) || exit 0
         [[ $action == default ]] || exit 0
         exec kitty --title superfile -e spf "$folder"
-    ) >/dev/null 2>&1 &
+    ) 9>&- >/dev/null 2>&1 &
 }
 
 if [[ $mode == stop ]]; then
@@ -34,6 +34,13 @@ if [[ $mode == stop ]]; then
     fi
     exit 0
 fi
+
+# One recording at a time: take a per-user lock and keep fd 9 open for the whole
+# lifetime of this process (wf-recorder runs as its child), so a second start
+# exits quietly. `stop` returns before this point and is never blocked.
+runtime=${XDG_RUNTIME_DIR:-/tmp}
+exec 9>"$runtime/violet-recording-$UID.lock"
+flock -n 9 || exit 0
 
 if pgrep -x wf-recorder >/dev/null 2>&1; then
     notify-send --app-name 'Recording' --icon="$icon" 'A recording is already running' 'Stop it with Super+Shift+S.' || true

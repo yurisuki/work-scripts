@@ -1,7 +1,7 @@
 #!/bin/bash
 
 TARGET_DIR="$HOME/Dokumenty/Ralakde/1!QUOTES"
-LAST_PDF_FILE="/tmp/lastpdf"
+LAST_PDF_FILE="${XDG_RUNTIME_DIR:-/tmp}/lastpdf"
 
 notify_error() {
 	notify-send -i error -a "move_and_open" "$1"
