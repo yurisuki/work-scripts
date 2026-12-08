@@ -346,7 +346,13 @@ Select CMD to run a background command using your shell, or start with `>` to
 show only the command action. No terminal opens; commands run only after
 selection. Ctrl+P pins/unpins the selected app. Pinned apps appear
 above recently opened apps; both lists are stored locally, not in the repo.
-File search skips hidden/build directories and lists names, not file contents.
+File and folder results come from a local index at
+`~/.local/state/desktop-search/files.tsv`, covering every folder under the home
+directory and up to 60,000 files. `desktop-search-index.timer` refreshes it one
+minute after login and every ten minutes; a stale or missing index is also
+rebuilt in the background when the launcher opens, with a capped live scan as
+the first-run fallback. File search skips hidden/build directories and lists
+names, not file contents.
 Brave data is read locally from installed profiles without copying browser data
 into the repository. Web results open in Brave; files use their default app.
 The bar uses a crossed bell while focus mode is on and a regular bell when off.

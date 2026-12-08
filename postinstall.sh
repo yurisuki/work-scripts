@@ -73,6 +73,7 @@ systemctl --user enable --now pipewire.socket pipewire-pulse.socket wireplumber.
 systemctl --user daemon-reload
 systemctl --user enable --now restore-keyboard-backlight.service
 systemctl --user enable --now check-for-updates.timer
+systemctl --user enable --now desktop-search-index.timer
 systemctl --user enable power-button-menu.service
 # Only acquire the power-key inhibitor while a graphical session is running.
 if systemctl --user is-active --quiet graphical-session.target; then

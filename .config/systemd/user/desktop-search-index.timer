@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodically refresh the Super+D search index
+
+[Timer]
+OnStartupSec=1min
+OnUnitActiveSec=10min
+AccuracySec=1min
+Unit=desktop-search-index.service
+
+[Install]
+WantedBy=timers.target

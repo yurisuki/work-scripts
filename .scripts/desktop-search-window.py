@@ -155,7 +155,7 @@ def main():
     mainbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     mainbox.set_name('search-content')
     entry = Gtk.SearchEntry()
-    entry.set_placeholder_text('Search apps, windows, files, Brave, or calculate…')
+    entry.set_placeholder_text('Search apps, windows, folders, files, Brave, or calculate…')
     status = Gtk.Label(xalign=0)
     status.set_name('search-status')
     scroll = Gtk.ScrolledWindow()
@@ -214,7 +214,7 @@ def main():
         if query:
             pool.sort(key=lambda item: (not item['name'].casefold().startswith(query.casefold()),
                                        item['app'].get_id() not in pins if 'app' in item else True,
-                                       {'WINDOW': 0, 'APP': 1}.get(item['kind'], 2),
+                                       {'WINDOW': 0, 'APP': 1, 'FOLDER': 2}.get(item['kind'], 3),
                                        -history.get(item['app'].get_id(), 0) if 'app' in item else 0, len(item['name'])))
             answer = calculate(query)
             if answer is not None:
@@ -259,7 +259,7 @@ def main():
                 image = Gtk.Image.new_from_gicon(item['app'].get_icon(), Gtk.IconSize.LARGE_TOOLBAR)
             else:
                 icon_name = {'APP': 'application-x-executable', 'FILES': 'text-x-generic',
-                             'BOOKMARKS': 'user-bookmarks', 'HISTORY': 'document-open-recent',
+                             'FOLDER': 'folder', 'BOOKMARKS': 'user-bookmarks', 'HISTORY': 'document-open-recent',
                              'WINDOW': 'preferences-system-windows', 'CALC': 'accessories-calculator',
                              'WEB': 'web-browser', 'CMD': 'utilities-terminal'}[item['kind']]
                 image = Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.LARGE_TOOLBAR)
@@ -285,7 +285,10 @@ def main():
     def load():
         extra = open_windows()
         def collect(name, target, icon, meta=''):
-            kind = 'FILES' if 'path' in target else ('BOOKMARKS' if icon == 'user-bookmarks' else 'HISTORY')
+            if 'path' in target:
+                kind = 'FOLDER' if icon == 'folder' else 'FILES'
+            else:
+                kind = 'BOOKMARKS' if icon == 'user-bookmarks' else 'HISTORY'
             extra.append({'kind': kind, 'name': source['clean'](name), 'search': name + ' ' + meta, 'target': target})
         source['file_entries'].__globals__['row'] = collect
         source['file_entries']()

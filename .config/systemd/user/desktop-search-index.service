@@ -1,0 +1,6 @@
+[Unit]
+Description=Refresh the Super+D folder and file search index
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.scripts/desktop-search.py --index

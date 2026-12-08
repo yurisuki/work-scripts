@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Local file and Brave sources for desktop search."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,12 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import urlsplit, quote_plus
+
+
+FILE_INDEX_LIMIT = 60000
+FILE_INDEX_MAX_AGE = 15 * 60
 
 
 def clean(value):
@@ -21,28 +27,105 @@ def row(title, target, icon, extra=''):
     print(f'{clean(title)}\0icon\x1f{icon}\x1finfo\x1f{info}\x1fmeta\x1f{clean(extra)}')
 
 
-def file_entries():
-    # Skip hidden/system/build directories; never follow symlinks into mounts.
+def file_index_path():
+    state = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state'))
+    return state / 'desktop-search/files.tsv'
+
+
+def emit_file(kind, name, path):
+    """Emit one cached path as a search result (kind D = folder, F = file)."""
+    row(name, {'path': path}, 'folder' if kind == 'D' else 'text-x-generic')
+
+
+def build_file_index():
+    """Rebuild the home index atomically; fd skips hidden and ignored paths."""
+    index = file_index_path()
+    index.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with index.with_suffix('.lock').open('w') as guard:
+        try:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        temporary = index.with_name(index.name + '.tmp')
+        common = ['fd', '--absolute-path', '--color', 'never', '--max-depth', '8',
+                  '--exclude', 'node_modules', '--exclude', 'go', '--exclude',
+                  'vendor', '--exclude', 'iCloud']
+        try:
+            with temporary.open('w', encoding='utf-8', errors='replace') as output:
+                for kind, types, limit in (('D', ['--type', 'd'], None),
+                                           ('F', ['--type', 'f'], FILE_INDEX_LIMIT)):
+                    command = [*common, *types, '.', str(Path.home())]
+                    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                          text=True, errors='replace') as process:
+                        for count, name in enumerate(process.stdout, 1):
+                            path = clean(name.rstrip('\n')).replace('\t', ' ')
+                            try:
+                                display = str(Path(path).relative_to(Path.home()))
+                            except ValueError:
+                                continue
+                            if display:
+                                output.write(f'{kind}\t{display}\t{path}\n')
+                            if limit and count >= limit:
+                                process.terminate()
+                                break
+                        process.stdout.close()
+            os.replace(temporary, index)
+        except (OSError, subprocess.SubprocessError):
+            temporary.unlink(missing_ok=True)
+
+
+def request_file_index_rebuild():
+    """Refresh in the background so the next search sees a fresh index."""
+    try:
+        subprocess.Popen([sys.executable, str(Path(__file__)), '--index'],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
+def scan_file_entries():
+    """First-run fallback: capped live scan while the index is being built."""
     command = ['fd', '--absolute-path', '--color', 'never', '--type', 'f', '--type', 'd',
                '--max-depth', '8', '--exclude', 'node_modules', '--exclude', 'go',
                '--exclude', 'vendor', '--exclude', 'iCloud', '.', str(Path.home())]
     try:
-        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as files:
-            try:
-                for index, name in enumerate(files.stdout):
-                    if index >= 50000:
-                        break
-                    path = Path(name.rstrip('\n'))
-                    if path.is_dir():
-                        icon = 'folder'
-                    else:
-                        icon = 'text-x-generic'
-                    row(str(path.relative_to(Path.home())), {'path': str(path)}, icon)
-            finally:
-                if files.poll() is None:
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              text=True, errors='replace') as files:
+            for index, name in enumerate(files.stdout):
+                if index >= FILE_INDEX_LIMIT:
                     files.terminate()
-    except OSError:
+                    break
+                path = Path(name.rstrip('\n'))
+                try:
+                    display = str(path.relative_to(Path.home()))
+                except ValueError:
+                    continue
+                emit_file('D' if path.is_dir() else 'F', display, str(path))
+            files.stdout.close()
+    except (OSError, subprocess.SubprocessError):
         pass
+
+
+def file_entries():
+    index = file_index_path()
+    try:
+        age = time.time() - index.stat().st_mtime
+    except OSError:
+        age = FILE_INDEX_MAX_AGE + 1
+    if age > FILE_INDEX_MAX_AGE:
+        request_file_index_rebuild()
+    if age <= FILE_INDEX_MAX_AGE:
+        try:
+            with index.open(encoding='utf-8', errors='replace') as cached:
+                for line in cached:
+                    fields = line.rstrip('\n').split('\t', 2)
+                    if len(fields) == 3:
+                        emit_file(*fields)
+            return
+        except OSError:
+            pass
+    scan_file_entries()
 
 
 def bookmark_entries(node):
@@ -176,6 +259,9 @@ def activate(info):
 
 
 def main():
+    if sys.argv[1:] == ['--index']:
+        build_file_index()
+        return
     if os.environ.get('ROFI_RETV', '0') != '0':
         if os.environ.get('ROFI_RETV') == '1':
             try:
