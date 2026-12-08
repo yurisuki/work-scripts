@@ -45,6 +45,7 @@ choice=$(
         -selected-row 1 \
         -p 'Capture' \
         -kb-accept-alt '' \
+        -kb-accept-custom '' \
         -kb-custom-3 'Shift+Return,Shift+KP_Enter' \
         -kb-custom-4 'Control+Return,Control+KP_Enter' \
         -mesg 'Enter  Select    ·    Shift+Enter  Edit / record with audio    ·    Ctrl+Enter  Save    ·    Esc  Close'
