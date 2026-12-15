@@ -401,6 +401,10 @@ DHL label to 4×6 inches and opens the result in Brave. Cropped PDFs are kept in
 the runtime directory so Brave can continue reading them.
 Turning it off restores the previous DND setting.
 It prevents idle locking and screen blanking, while manual locking and suspend remain available.
+Idle blanking uses `hypr-dpms.sh`: waking first enables DPMS, then, if the output
+was actually off, performs a real mode change and back. Some DisplayPort panels
+otherwise stay black after DPMS enable even though Hyprland reports the output as
+on; a modeset retrains the link without needing to replug the cable.
 Screenshots freeze the screen with hyprpicker before selection. Copy mode writes only
 to the clipboard; editor mode saves to Pictures/Screenshots only on Ctrl+S.
 Cancelling selection removes the frozen overlay and leaves the clipboard unchanged.
