@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
+# Clock click in Waybar toggles the integrated calendar popup.
 set -euo pipefail
-export PATH="$HOME/.local/bin:$PATH"
-unset LC_ALL
-export LC_TIME="${LC_TIME:-${LANG:-C.UTF-8}}"
-exec kitty --class calcure --title Calcure -e calcure
+exec python3 "$HOME/.scripts/bar-calendar.py"

@@ -386,6 +386,13 @@ hl.layer_rule({
 	no_anim = true,
 })
 
+-- Bar/dropdown popups open instantly; fading only shows the windows below.
+hl.layer_rule({
+	name = "popup-no-animation",
+	match = { namespace = "^(violet-volume|violet-calendar|violet-weather|lock-summary)$" },
+	no_anim = true,
+})
+
 -- Subtle glass surfaces for desktop panels and menus.
 for _, namespace in ipairs({ "rofi", "waybar", "swaync-control-center", "swaync-notification-window" }) do
 	hl.layer_rule({

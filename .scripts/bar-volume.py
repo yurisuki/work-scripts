@@ -1,0 +1,425 @@
+#!/usr/bin/env python3
+"""Waybar volume popup: default-device sliders with a device picker.
+
+Invoked from the pulseaudio module's on-click. Run without arguments it
+toggles: if the popup is already open it closes, otherwise it opens.
+Sliders and mute buttons control the current default sink/source; the
+device rows below each slider switch the default device.
+"""
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+PIDFILE = RUNTIME / "violet-volume.pid"
+WEATHER_PIDFILE = RUNTIME / "violet-weather.pid"
+
+
+def _popup_pid(pidfile, marker):
+    try:
+        pid = int(pidfile.read_text().strip())
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except (OSError, ValueError):
+        return None
+    return pid if marker in cmdline else None
+
+
+def _kill(pid):
+    try:
+        os.kill(pid, 15)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def toggle():
+    old = _popup_pid(PIDFILE, b"bar-volume")
+    if old is not None:
+        _kill(old)
+        return 0
+    weather = _popup_pid(WEATHER_PIDFILE, b"bar-weather-popup")
+    if weather is not None:
+        _kill(weather)
+    subprocess.Popen(
+        [sys.executable, str(Path(__file__).resolve()), "popup"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return 0
+
+
+def pactl(*args):
+    try:
+        return subprocess.run(
+            ["pactl", *args], capture_output=True, text=True, timeout=3, check=False
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def parse_percent(text):
+    match = re.search(r"(\d+)%", text)
+    return int(match.group(1)) if match else 0
+
+
+def device_icon(kind, name, description="", port=""):
+    """Same device glyphs as hypr-osd.py --output (0 speaker, 1 headphones,
+    2 bluetooth); microphones use the OSD microphone glyph."""
+    lowered_name = name.lower()
+    lowered = f"{name} {description} {port}".lower()
+    if lowered_name.startswith("bluez"):
+        return "󰂯"
+    if "headphone" in lowered:
+        return "󰋋"
+    return "󰓃" if kind == "sink" else "󰍬"
+
+
+def list_devices(kind):
+    """[(name, description, port)] for sinks/sources; monitors excluded."""
+    devices = []
+    current = None
+
+    def flush():
+        nonlocal current
+        if current and current.get("name"):
+            name = current["name"]
+            if not (kind == "sources" and name.endswith(".monitor")):
+                devices.append(
+                    (name, current.get("description") or name, current.get("port", ""))
+                )
+        current = None
+
+    for line in pactl("list", kind).splitlines():
+        stripped = line.strip()
+        if stripped.startswith(("Sink #", "Source #")):
+            flush()
+            current = {}
+        elif current is not None and stripped.startswith("Name:"):
+            current["name"] = stripped.split(":", 1)[1].strip()
+        elif current is not None and stripped.startswith("Description:"):
+            current["description"] = stripped.split(":", 1)[1].strip()
+        elif current is not None and stripped.startswith("Active Port:"):
+            current["port"] = stripped.split(":", 1)[1].strip()
+    flush()
+    return devices
+
+
+def set_default(kind, name):
+    """Set the default sink/source and move running streams to it."""
+    if kind == "sink":
+        pactl("set-default-sink", name)
+        for line in pactl("list", "short", "sink-inputs").splitlines():
+            stream_id = line.split()[0] if line.split() else ""
+            if stream_id.isdigit():
+                pactl("move-sink-input", stream_id, name)
+    else:
+        pactl("set-default-source", name)
+        for line in pactl("list", "short", "source-outputs").splitlines():
+            stream_id = line.split()[0] if line.split() else ""
+            if stream_id.isdigit():
+                pactl("move-source-output", stream_id, name)
+
+
+def get_state():
+    info = pactl("info")
+    sink_name = ""
+    source_name = ""
+    for line in info.splitlines():
+        if line.startswith("Default Sink:"):
+            sink_name = line.split(":", 1)[1].strip()
+        elif line.startswith("Default Source:"):
+            source_name = line.split(":", 1)[1].strip()
+
+    def description(devices, name):
+        for device_name, device_description, _port in devices:
+            if device_name == name:
+                return device_description
+        return name or "Unknown device"
+
+    sinks = list_devices("sinks")
+    sources = list_devices("sources")
+    return {
+        "sink": sink_name,
+        "source": source_name,
+        "sink_description": description(sinks, sink_name),
+        "source_description": description(sources, source_name),
+        "sinks": sinks,
+        "sources": sources,
+        "sink_volume": parse_percent(pactl("get-sink-volume", "@DEFAULT_SINK@")),
+        "source_volume": parse_percent(pactl("get-source-volume", "@DEFAULT_SOURCE@")),
+        "sink_muted": pactl("get-sink-mute", "@DEFAULT_SINK@").strip().endswith("yes"),
+        "source_muted": pactl("get-source-mute", "@DEFAULT_SOURCE@").strip().endswith("yes"),
+    }
+
+
+def popup():
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import Gtk, Gdk, GLib, GtkLayerShell
+
+    try:
+        PIDFILE.write_text(str(os.getpid()))
+    except OSError:
+        pass
+
+    state = get_state()
+    guard = {"updating": False, "dragging": False}
+
+    window = Gtk.Window()
+    window.set_name("violet-volume")
+    window.set_app_paintable(True)
+    window.set_visual(window.get_screen().get_rgba_visual())
+    GtkLayerShell.init_for_window(window)
+    GtkLayerShell.set_namespace(window, "violet-volume")
+    GtkLayerShell.set_layer(window, GtkLayerShell.Layer.OVERLAY)
+    GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.NONE)
+    # Full-screen transparent surface so clicks outside the card can be
+    # caught and dismiss the popup; the card itself sits top-right.
+    for edge in (
+        GtkLayerShell.Edge.TOP,
+        GtkLayerShell.Edge.BOTTOM,
+        GtkLayerShell.Edge.LEFT,
+        GtkLayerShell.Edge.RIGHT,
+    ):
+        GtkLayerShell.set_anchor(window, edge, True)
+    GtkLayerShell.set_exclusive_zone(window, -1)
+
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    content.set_name("volume-content")
+    content.set_size_request(360, -1)
+    wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    wrapper.set_halign(Gtk.Align.END)
+    wrapper.set_valign(Gtk.Align.START)
+    wrapper.set_margin_top(62)
+    wrapper.set_margin_end(12)
+    wrapper.pack_start(content, False, False, 0)
+    window.add(wrapper)
+
+    def on_outside_click(_widget, event):
+        allocation = content.get_allocation()
+        translated = content.translate_coordinates(
+            window, allocation.x, allocation.y
+        )
+        if not translated:
+            origin_x, origin_y = allocation.x, allocation.y
+        elif len(translated) == 3:
+            _ok, origin_x, origin_y = translated
+        else:
+            origin_x, origin_y = translated
+        if (
+            origin_x <= event.x < origin_x + allocation.width
+            and origin_y <= event.y < origin_y + allocation.height
+        ):
+            return False
+        Gtk.main_quit()
+        return True
+
+    window.connect("button-press-event", on_outside_click)
+
+    def section_title(text):
+        label = Gtk.Label(xalign=0)
+        label.set_text(text)
+        label.set_name("volume-section")
+        return label
+
+    def make_row(kind):
+        """Default-device slider row for one kind ('sink' or 'source')."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        name_label = Gtk.Label(xalign=0)
+        name_label.set_name("volume-device")
+        name_label.set_line_wrap(True)
+        mute_button = Gtk.Button()
+        mute_button.set_name("volume-mute")
+        toggle_button = Gtk.Button(label="⇄")
+        toggle_button.set_name("volume-toggle")
+        toggle_button.set_tooltip_text(
+            "Switch default output device" if kind == "sink"
+            else "Switch default input device"
+        )
+        slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        slider.set_draw_value(False)
+        slider.set_size_request(220, -1)
+        percent_label = Gtk.Label(xalign=1)
+        percent_label.set_name("volume-percent")
+        percent_label.set_size_request(48, -1)
+
+        master = "@DEFAULT_SINK@" if kind == "sink" else "@DEFAULT_SOURCE@"
+        set_volume = "set-sink-volume" if kind == "sink" else "set-source-volume"
+        toggle_mute = "set-sink-mute" if kind == "sink" else "set-source-mute"
+
+        def on_mute(_button):
+            pactl(toggle_mute, master, "toggle")
+            refresh()
+
+        def on_toggle_default(_button):
+            devices = state["sinks"] if kind == "sink" else state["sources"]
+            names = [device_name for device_name, _desc, _port in devices]
+            current_name = state["sink"] if kind == "sink" else state["source"]
+            if len(names) < 2 or current_name not in names:
+                return
+            next_name = names[(names.index(current_name) + 1) % len(names)]
+            set_default(kind, next_name)
+            refresh()
+
+        def on_value_changed(scale):
+            if guard["updating"]:
+                return
+            pactl(set_volume, master, f"{int(scale.get_value())}%")
+
+        mute_button.connect("clicked", on_mute)
+        toggle_button.connect("clicked", on_toggle_default)
+        slider.connect("value-changed", on_value_changed)
+        slider.connect(
+            "button-press-event",
+            lambda _w, _e: guard.update(dragging=True) or False,
+        )
+        slider.connect(
+            "button-release-event",
+            lambda _w, _e: guard.update(dragging=False) or False,
+        )
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        row.pack_start(mute_button, False, False, 0)
+        row.pack_start(toggle_button, False, False, 0)
+        row.pack_start(slider, True, True, 0)
+        row.pack_start(percent_label, False, False, 0)
+        box.pack_start(name_label, False, False, 0)
+        box.pack_start(row, False, False, 0)
+        return box, name_label, mute_button, toggle_button, slider, percent_label
+
+    header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    title_label = Gtk.Label(xalign=0)
+    title_label.set_text("Volume")
+    title_label.set_name("volume-title")
+    close_button = Gtk.Button(label="✕")
+    close_button.set_name("volume-nav")
+    close_button.set_valign(Gtk.Align.CENTER)
+    close_button.connect("clicked", lambda button: Gtk.main_quit())
+    header.pack_start(title_label, True, True, 0)
+    header.pack_start(close_button, False, False, 0)
+    content.pack_start(header, False, False, 0)
+
+    content.pack_start(section_title("OUTPUT"), False, False, 0)
+    sink_box, sink_name, sink_mute, sink_toggle, sink_slider, sink_percent = make_row("sink")
+    content.pack_start(sink_box, False, False, 0)
+
+    content.pack_start(section_title("INPUT"), False, False, 0)
+    source_box, source_name, source_mute, source_toggle, source_slider, source_percent = make_row("source")
+    content.pack_start(source_box, False, False, 0)
+
+    def sink_mute_icon(volume, muted):
+        # Same level glyphs as hypr-osd.py.
+        if muted:
+            return "󰝟"
+        return "󰕿" if volume <= 33 else "󰖀" if volume <= 66 else "󰕾"
+
+    def current_port(devices, current):
+        for device_name, _desc, port in devices:
+            if device_name == current:
+                return port
+        return ""
+
+    def apply_state(new_state):
+        guard["updating"] = True
+        try:
+            sink_name.set_text(
+                f"{device_icon('sink', new_state['sink'], new_state['sink_description'], current_port(new_state['sinks'], new_state['sink']))}"
+                f"  {new_state['sink_description']} · default"
+            )
+            source_name.set_text(
+                f"{device_icon('source', new_state['source'], new_state['source_description'], current_port(new_state['sources'], new_state['source']))}"
+                f"  {new_state['source_description']} · default"
+            )
+            for button, devices in (
+                (sink_toggle, new_state["sinks"]),
+                (source_toggle, new_state["sources"]),
+            ):
+                context = button.get_style_context()
+                if len(devices) > 1:
+                    context.add_class("active")
+                else:
+                    context.remove_class("active")
+            sink_slider.set_value(new_state["sink_volume"])
+            source_slider.set_value(new_state["source_volume"])
+            sink_percent.set_text(f"{new_state['sink_volume']}%")
+            source_percent.set_text(f"{new_state['source_volume']}%")
+            sink_mute.set_label(
+                sink_mute_icon(new_state["sink_volume"], new_state["sink_muted"])
+            )
+            source_mute.set_label("󰍭" if new_state["source_muted"] else "󰍬")
+            for button, muted in (
+                (sink_mute, new_state["sink_muted"]),
+                (source_mute, new_state["source_muted"]),
+            ):
+                context = button.get_style_context()
+                if muted:
+                    context.add_class("muted")
+                else:
+                    context.remove_class("muted")
+        finally:
+            guard["updating"] = False
+
+    def refresh():
+        nonlocal state
+        state = get_state()
+        apply_state(state)
+
+    def poll():
+        if not guard["dragging"]:
+            refresh()
+        return True
+
+    css = Gtk.CssProvider()
+    css.load_from_data(
+        b"""
+        #violet-volume { background: transparent; font-family: Inter, "JetBrainsMono Nerd Font"; }
+        #volume-content {
+            background: rgb(36, 26, 48);
+            border: 1px solid #493455;
+            border-radius: 14px;
+            padding: 16px 18px;
+        }
+        #volume-title { color: #ede3f5; font-size: 16px; font-weight: 700; }
+        #volume-section { color: #776387; font-size: 11px; font-weight: 700; margin-top: 4px; }
+        #volume-device { color: #ede3f5; font-size: 13px; }
+        #volume-percent { color: #d2c1f3; font-size: 13px; }
+        #volume-nav, #volume-mute, #volume-toggle {
+            background: #241a30; color: #b4a3c4; border: 1px solid #493455;
+            border-radius: 8px; min-width: 28px; min-height: 28px; padding: 0;
+            font-family: "Symbols Nerd Font"; font-size: 15px;
+        }
+        #volume-nav:hover, #volume-mute:hover, #volume-toggle:hover { background: #362442; color: #ede3f5; }
+        #volume-toggle.active { color: #cf5aff; border-color: #cf5aff; }
+        #volume-mute.muted { color: #ff799d; background: #36202c; }
+        #violet-volume scale trough { background: #241a30; border: 1px solid #493455; border-radius: 8px; min-height: 6px; }
+        #violet-volume scale highlight { background: #cf5aff; border-radius: 8px; }
+        #violet-volume scale slider { background: #ede3f5; border: none; border-radius: 8px; min-width: 14px; min-height: 14px; }
+        """
+    )
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
+
+    apply_state(state)
+    window.show_all()
+    GLib.timeout_add(1000, poll)
+    Gtk.main()
+    try:
+        if PIDFILE.read_text().strip() == str(os.getpid()):
+            PIDFILE.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 2 and sys.argv[1] == "popup":
+        sys.exit(popup())
+    if len(sys.argv) == 1:
+        sys.exit(toggle())
+    print(__doc__, file=sys.stderr)
+    sys.exit(2)

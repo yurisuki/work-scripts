@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""Waybar weather popup: current conditions and forecast, bar-integrated.
+
+Invoked from the weather module's on-click. Opens instantly from the
+wttr.in cache used by bar-weather.py, then refreshes from wttr.in in a
+background thread. Run without arguments it toggles.
+"""
+import html
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from weather_common import error_message, read_settings, weather_icon
+
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+PIDFILE = RUNTIME / "violet-weather.pid"
+VOLUME_PIDFILE = RUNTIME / "violet-volume.pid"
+CACHE = Path.home() / ".cache/waybar/weather.json"
+
+# Month abbreviations in the clock's cs_CZ locale (e.g. "pro" in "16 pro").
+MONTHS_SHORT = ["led", "úno", "bře", "dub", "kvě", "čer", "čvc", "srp", "zář", "říj", "lis", "pro"]
+WEEKDAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+def _popup_pid(pidfile, marker):
+    try:
+        pid = int(pidfile.read_text().strip())
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except (OSError, ValueError):
+        return None
+    return pid if marker in cmdline else None
+
+
+def _kill(pid):
+    try:
+        os.kill(pid, 15)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def toggle():
+    old = _popup_pid(PIDFILE, b"bar-weather-popup")
+    if old is not None:
+        _kill(old)
+        return 0
+    volume = _popup_pid(VOLUME_PIDFILE, b"bar-volume")
+    if volume is not None:
+        _kill(volume)
+    subprocess.Popen(
+        [sys.executable, str(Path(__file__).resolve()), "popup"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return 0
+
+
+def cached_current():
+    """(location, icon, temp, description, stats dict, fetched) from cache."""
+    try:
+        saved = json.loads(CACHE.read_text(encoding="utf-8"))
+        result = saved["result"]
+        text = result.get("text", "")
+        parts = text.split(None, 1)
+        icon = parts[0] if parts else "☁"
+        temp = parts[1] if len(parts) > 1 else "—"
+        tooltip = html.unescape(result.get("tooltip", ""))
+        lines = tooltip.splitlines()
+        description = ""
+        stats = {"Feels like": "—", "Humidity": "—", "Wind": "—", "Precipitation": "—"}
+        if lines:
+            first = lines[0]
+            description = first.split(": ", 1)[1] if ": " in first else first
+        for line in lines[1:]:
+            for key in stats:
+                if line.startswith(key + ":"):
+                    stats[key] = line.split(":", 1)[1].strip()
+        return (
+            saved.get("location") or "Weather",
+            icon,
+            temp,
+            description,
+            stats,
+            saved.get("fetched", 0),
+        )
+    except (OSError, ValueError, KeyError):
+        return "Weather", "☁", "—", "No cached data yet", {}, 0
+
+
+def fetch_forecast(units):
+    """Structured wttr.in j1 data (current + 3 days of hourly values)."""
+    settings = read_settings()
+    url = "https://wttr.in/" + quote(settings["query"], safe="") + "?" + urlencode(
+        {"format": "j1", "lang": "en", units: ""}
+    )
+    with urlopen(Request(url, headers={"User-Agent": "VioletNight-Waybar/1.0"}), timeout=12) as response:
+        return json.load(response)
+
+
+def hour_label(raw_time):
+    digits = str(raw_time).zfill(4)
+    return f"{int(digits[:2]):02d}:00"
+
+
+def popup():
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import Gtk, Gdk, GLib, GtkLayerShell
+
+    try:
+        PIDFILE.write_text(str(os.getpid()))
+    except OSError:
+        pass
+
+    try:
+        units = read_settings().get("units", "m")
+    except Exception:
+        units = "m"
+    unit_suffix = "°F" if units == "u" else "°C"
+    location, icon, temp, description, stats, fetched = cached_current()
+
+    window = Gtk.Window()
+    window.set_name("violet-weather")
+    window.set_app_paintable(True)
+    window.set_visual(window.get_screen().get_rgba_visual())
+    GtkLayerShell.init_for_window(window)
+    GtkLayerShell.set_namespace(window, "violet-weather")
+    GtkLayerShell.set_layer(window, GtkLayerShell.Layer.OVERLAY)
+    GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.NONE)
+    # Full-screen transparent surface so clicks outside the card can be
+    # caught and dismiss the popup; the card itself sits top-right.
+    for edge in (
+        GtkLayerShell.Edge.TOP,
+        GtkLayerShell.Edge.BOTTOM,
+        GtkLayerShell.Edge.LEFT,
+        GtkLayerShell.Edge.RIGHT,
+    ):
+        GtkLayerShell.set_anchor(window, edge, True)
+    GtkLayerShell.set_exclusive_zone(window, -1)
+
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    content.set_name("weather-content")
+    content.set_size_request(640, -1)
+    wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    wrapper.set_halign(Gtk.Align.END)
+    wrapper.set_valign(Gtk.Align.START)
+    wrapper.set_margin_top(62)
+    wrapper.set_margin_end(12)
+    wrapper.pack_start(content, False, False, 0)
+    window.add(wrapper)
+
+    def on_outside_click(_widget, event):
+        allocation = content.get_allocation()
+        translated = content.translate_coordinates(
+            window, allocation.x, allocation.y
+        )
+        if not translated:
+            origin_x, origin_y = allocation.x, allocation.y
+        elif len(translated) == 3:
+            _ok, origin_x, origin_y = translated
+        else:
+            origin_x, origin_y = translated
+        if (
+            origin_x <= event.x < origin_x + allocation.width
+            and origin_y <= event.y < origin_y + allocation.height
+        ):
+            return False
+        Gtk.main_quit()
+        return True
+
+    window.connect("button-press-event", on_outside_click)
+
+    def label(text="", name=None, css_class=None, wrap=True):
+        widget = Gtk.Label(xalign=0)
+        widget.set_text(text)
+        widget.set_line_wrap(wrap)
+        if name:
+            widget.set_name(name)
+        if css_class:
+            widget.get_style_context().add_class(css_class)
+        return widget
+
+    def section(text):
+        widget = label(text, css_class="weather-section")
+        return widget
+
+    header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    title_label = label(location, "weather-location")
+    close_button = Gtk.Button(label="✕")
+    close_button.set_name("weather-nav")
+    close_button.set_valign(Gtk.Align.CENTER)
+    close_button.connect("clicked", lambda button: Gtk.main_quit())
+    header.pack_start(title_label, True, True, 0)
+    header.pack_start(close_button, False, False, 0)
+    content.pack_start(header, False, False, 0)
+
+    body_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=22)
+    left_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    left_box.set_size_request(235, -1)
+    right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    right_box.set_size_request(335, -1)
+
+    current_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+    icon_label = label(icon, "weather-icon")
+    icon_label.set_valign(Gtk.Align.CENTER)
+    current_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    temp_label = label(temp, "weather-temp")
+    description_label = label(description, "weather-description")
+    current_text.pack_start(temp_label, False, False, 0)
+    current_text.pack_start(description_label, False, False, 0)
+    current_row.pack_start(icon_label, False, False, 0)
+    current_row.pack_start(current_text, True, True, 0)
+    left_box.pack_start(current_row, False, False, 0)
+
+    stats_grid = Gtk.Grid()
+    stats_grid.set_column_spacing(24)
+    stats_grid.set_row_spacing(2)
+    stat_labels = {}
+    for row, key in enumerate(("Feels like", "Humidity", "Wind", "Precipitation")):
+        key_label = label(key, css_class="weather-stat-key")
+        value_label = label(stats.get(key, "—"), css_class="weather-stat-value")
+        stats_grid.attach(key_label, 0, row, 1, 1)
+        stats_grid.attach(value_label, 1, row, 1, 1)
+        stat_labels[key] = value_label
+    left_box.pack_start(stats_grid, False, False, 0)
+    body_box.pack_start(left_box, False, False, 0)
+
+    right_box.pack_start(section("TODAY"), False, False, 0)
+    hourly_grid = Gtk.Grid()
+    hourly_grid.set_column_spacing(14)
+    hourly_grid.set_row_spacing(8)
+    hourly_labels = []
+    for index in range(8):
+        row_label = label("", css_class="weather-row", wrap=False)
+        row_label.set_size_request(78, -1)
+        row_label.set_visible(False)
+        hourly_labels.append(row_label)
+        hourly_grid.attach(row_label, index % 4, index // 4, 1, 1)
+    right_box.pack_start(hourly_grid, False, False, 0)
+    body_box.pack_start(right_box, True, True, 0)
+    content.pack_start(body_box, False, False, 0)
+
+    content.pack_start(section("NEXT DAYS"), False, False, 0)
+    days_grid = Gtk.Grid()
+    days_grid.set_column_spacing(24)
+    days_grid.set_row_spacing(4)
+    day_labels = []
+    for index in range(3):
+        row_label = label("", css_class="weather-row", wrap=False)
+        row_label.set_size_request(265, -1)
+        row_label.set_visible(False)
+        day_labels.append(row_label)
+        days_grid.attach(row_label, index % 2, index // 2, 1, 1)
+    content.pack_start(days_grid, False, False, 0)
+
+    footer_label = label("", "weather-footer")
+    content.pack_start(footer_label, False, False, 0)
+
+    def set_footer(fetched_ts, note=""):
+        text = "wttr.in"
+        if fetched_ts:
+            text += f" · updated {time.strftime('%H:%M', time.localtime(fetched_ts))}"
+        if note:
+            text += f" · {note}"
+        footer_label.set_text(text)
+
+    set_footer(fetched)
+
+    css = Gtk.CssProvider()
+    css.load_from_data(
+        b"""
+        #violet-weather { background: transparent; font-family: Inter, "JetBrainsMono Nerd Font"; }
+        #weather-content {
+            background: rgb(36, 26, 48);
+            border: 1px solid #493455;
+            border-radius: 14px;
+            padding: 16px 18px;
+        }
+        #weather-location { color: #ede3f5; font-size: 16px; font-weight: 700; }
+        #weather-nav {
+            background: #241a30; color: #b4a3c4; border: 1px solid #493455;
+            border-radius: 8px; min-width: 28px; min-height: 28px; padding: 0;
+        }
+        #weather-nav:hover { background: #362442; color: #ede3f5; }
+        #weather-icon { font-size: 36px; }
+        #weather-temp { color: #ede3f5; font-size: 28px; font-weight: 700; }
+        #weather-description { color: #d2c1f3; font-size: 13px; }
+        .weather-section { color: #776387; font-size: 11px; font-weight: 700; margin-top: 4px; }
+        .weather-stat-key { color: #776387; font-size: 12px; }
+        .weather-stat-value { color: #ede3f5; font-size: 12px; }
+        .weather-row { color: #ede3f5; font-size: 13px; }
+        #weather-footer { color: #776387; font-size: 11px; margin-top: 4px; }
+        """
+    )
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
+
+    def temp_of(entry, current=False):
+        # wttr.in j1 uses temp_C/temp_F for the current block but
+        # tempC/tempF in the hourly blocks.
+        keys = ("temp_F", "tempF") if units == "u" else ("temp_C", "tempC")
+        if not current:
+            keys = keys[::-1]
+        for key in keys:
+            if entry.get(key) is not None:
+                return entry[key]
+        return "—"
+
+    def apply_forecast(data):
+        try:
+            current = data["current_condition"][0]
+            icon_label.set_text(weather_icon(current.get("weatherCode")))
+            temp_label.set_text(f"{temp_of(current, current=True)}{unit_suffix}")
+            description_label.set_text(current["weatherDesc"][0]["value"])
+            stat_labels["Feels like"].set_text(
+                f"{current.get('FeelsLikeF' if units == 'u' else 'FeelsLikeC', '—')}{unit_suffix}"
+            )
+            stat_labels["Humidity"].set_text(f"{current.get('humidity', '—')}%")
+            stat_labels["Wind"].set_text(
+                f"{current.get('windspeedMiles' if units == 'u' else 'windspeedKmph', '—')} "
+                f"{'mph' if units == 'u' else 'km/h'} {current.get('winddir16Point', '')}".strip()
+            )
+            stat_labels["Precipitation"].set_text(f"{current.get('precipMM', '—')} mm")
+
+            days = data.get("weather", [])
+            if days:
+                for label_widget, entry in zip(hourly_labels, days[0].get("hourly", [])):
+                    label_widget.set_text(
+                        f"{hour_label(entry.get('time', '0'))}\n"
+                        f"{weather_icon(entry.get('weatherCode'))} "
+                        f"{temp_of(entry)}{unit_suffix} · "
+                        f"{entry.get('precipMM', '—')} mm"
+                    )
+                    label_widget.set_visible(True)
+            for label_widget, day in zip(day_labels, days[1:]):
+                stamp = time.strptime(day.get("date", ""), "%Y-%m-%d")
+                weekday = WEEKDAYS_EN[stamp.tm_wday]
+                label_widget.set_text(
+                    f"{weekday} {stamp.tm_mday}. {MONTHS_SHORT[stamp.tm_mon - 1]}  "
+                    f"{weather_icon((day.get('hourly') or [{}])[0].get('weatherCode'))}  "
+                    f"{day.get('mintempC' if units == 'm' else 'mintempF', '—')}°–"
+                    f"{day.get('maxtempC' if units == 'm' else 'maxtempF', '—')}°{unit_suffix[-1]}"
+                )
+                label_widget.set_visible(True)
+            set_footer(time.time())
+        except (KeyError, IndexError, TypeError, ValueError):
+            pass
+        return False
+
+    def fetch_in_background():
+        try:
+            data = fetch_forecast(units)
+        except Exception as error:
+            GLib.idle_add(
+                lambda _e=error: (set_footer(fetched, error_message(_e)), False)[1]
+            )
+            return
+        GLib.idle_add(apply_forecast, data)
+
+    threading.Thread(target=fetch_in_background, daemon=True).start()
+    window.show_all()
+    Gtk.main()
+    try:
+        if PIDFILE.read_text().strip() == str(os.getpid()):
+            PIDFILE.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 2 and sys.argv[1] == "popup":
+        sys.exit(popup())
+    if len(sys.argv) == 1:
+        sys.exit(toggle())
+    print(__doc__, file=sys.stderr)
+    sys.exit(2)

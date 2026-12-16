@@ -604,10 +604,15 @@ def cmd_popup(data_path):
     GtkLayerShell.set_namespace(window, "lock-summary")
     GtkLayerShell.set_layer(window, GtkLayerShell.Layer.OVERLAY)
     GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.NONE)
-    GtkLayerShell.set_anchor(window, GtkLayerShell.Edge.TOP, True)
-    GtkLayerShell.set_anchor(window, GtkLayerShell.Edge.RIGHT, True)
-    GtkLayerShell.set_margin(window, GtkLayerShell.Edge.TOP, 62)
-    GtkLayerShell.set_margin(window, GtkLayerShell.Edge.RIGHT, 12)
+    # Full-screen transparent surface so clicks outside the card can be
+    # caught and dismiss the popup; the card itself sits top-right.
+    for edge in (
+        GtkLayerShell.Edge.TOP,
+        GtkLayerShell.Edge.BOTTOM,
+        GtkLayerShell.Edge.LEFT,
+        GtkLayerShell.Edge.RIGHT,
+    ):
+        GtkLayerShell.set_anchor(window, edge, True)
     GtkLayerShell.set_exclusive_zone(window, -1)
 
     content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -673,7 +678,7 @@ def cmd_popup(data_path):
         b"""
         #lock-summary { background: transparent; font-family: Inter, "JetBrainsMono Nerd Font"; }
         #summary-content {
-            background: rgba(36, 26, 48, 0.95);
+            background: rgb(36, 26, 48);
             border: 1px solid #493455;
             border-radius: 14px;
             padding: 14px 16px;
@@ -724,7 +729,34 @@ def cmd_popup(data_path):
     hover.add(content)
     hover.connect("enter-notify-event", on_enter)
     hover.connect("leave-notify-event", on_leave)
-    window.add(hover)
+    wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    wrapper.set_halign(Gtk.Align.END)
+    wrapper.set_valign(Gtk.Align.START)
+    wrapper.set_margin_top(62)
+    wrapper.set_margin_end(12)
+    wrapper.pack_start(hover, False, False, 0)
+    window.add(wrapper)
+
+    def on_outside_click(_widget, event):
+        allocation = content.get_allocation()
+        translated = content.translate_coordinates(
+            window, allocation.x, allocation.y
+        )
+        if not translated:
+            origin_x, origin_y = allocation.x, allocation.y
+        elif len(translated) == 3:
+            _ok, origin_x, origin_y = translated
+        else:
+            origin_x, origin_y = translated
+        if (
+            origin_x <= event.x < origin_x + allocation.width
+            and origin_y <= event.y < origin_y + allocation.height
+        ):
+            return False
+        Gtk.main_quit()
+        return True
+
+    window.connect("button-press-event", on_outside_click)
     arm(EXPIRE_MS / 1000)
     try:
         POPUP_PIDFILE.write_text(str(os.getpid()))
