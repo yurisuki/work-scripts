@@ -946,6 +946,8 @@ def popup():
             row.pack_start(button, True, True, 0)
             if not entry["security"].upper().endswith("EAP"):
                 qr_button = Gtk.Button(label="󰐲")
+                # Same optical-centering shift as the header Wi-Fi glyph.
+                qr_button.get_child().set_markup('<span rise="-7000">󰐲</span>')
                 qr_button.set_name("wifi-qr")
                 qr_button.set_valign(Gtk.Align.CENTER)
                 qr_button.set_tooltip_text(f"Show QR code for {ssid}")
@@ -1144,7 +1146,7 @@ def popup():
         #wifi-qr {
             background: #241a30; color: #b4a3c4; border: 1px solid #493455;
             border-radius: 8px; min-width: 28px; min-height: 28px; padding: 0;
-            font-family: "Symbols Nerd Font"; font-size: 20px;
+            font-family: "Symbols Nerd Font"; font-size: 24px;
         }
         #wifi-qr:hover { background: #362442; color: #ede3f5; }
         #wifi-qr-title { color: #ede3f5; font-size: 13px; font-weight: 700; }
