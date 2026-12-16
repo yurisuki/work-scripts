@@ -904,7 +904,7 @@ def popup():
                 button.add(inner)
                 row.pack_start(button, True, True, 0)
                 if network["saved_uuid"] is not None:
-                    qr_button = Gtk.Button(label="QR")
+                    qr_button = Gtk.Button(label="󰐲")
                     qr_button.set_name("wifi-qr")
                     qr_button.set_valign(Gtk.Align.CENTER)
                     qr_button.set_tooltip_text(
@@ -1035,7 +1035,7 @@ def popup():
         #wifi-qr {
             background: #241a30; color: #b4a3c4; border: 1px solid #493455;
             border-radius: 8px; min-width: 28px; min-height: 28px; padding: 0 8px;
-            font-size: 12px; font-weight: 700;
+            font-family: "Symbols Nerd Font"; font-size: 16px;
         }
         #wifi-qr:hover { background: #362442; color: #ede3f5; }
         #wifi-qr-title { color: #ede3f5; font-size: 13px; font-weight: 700; }
