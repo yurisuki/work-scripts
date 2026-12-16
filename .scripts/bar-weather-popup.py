@@ -108,6 +108,30 @@ def fetch_forecast(units):
         return json.load(response)
 
 
+# Nerd Font glyphs (Material Design) labelling each stat, so the rows read
+# at a glance. Verified present in JetBrainsMono Nerd Font.
+STAT_ICONS = {
+    "Feels like": "\U000f050f",  # md-thermometer
+    "Humidity": "\U000f058c",  # md-water
+    "Wind": "\U000f059d",  # md-weather-windy
+    "Precipitation": "\U000f0597",  # md-weather-rainy
+}
+PRECIP_ICON = "\U000f058c"  # md-water, used inline in hourly/day rows
+
+
+def day_precip_mm(day):
+    """Total precipitation (mm) over a forecast day, or None if unknown."""
+    total = 0.0
+    seen = False
+    for entry in day.get("hourly") or []:
+        try:
+            total += float(entry.get("precipMM"))
+            seen = True
+        except (TypeError, ValueError):
+            continue
+    return total if seen else None
+
+
 def hour_label(raw_time):
     digits = str(raw_time).zfill(4)
     return f"{int(digits[:2]):02d}:00"
@@ -198,7 +222,7 @@ def popup():
         return widget
 
     header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    title_label = label(location, "weather-location")
+    title_label = label(f"\U000f034e  {location}", "weather-location")  # md-map-marker
     close_button = Gtk.Button(label="✕")
     close_button.set_name("weather-nav")
     close_button.set_valign(Gtk.Align.CENTER)
@@ -226,14 +250,18 @@ def popup():
     left_box.pack_start(current_row, False, False, 0)
 
     stats_grid = Gtk.Grid()
-    stats_grid.set_column_spacing(24)
+    stats_grid.set_column_spacing(10)
     stats_grid.set_row_spacing(2)
     stat_labels = {}
     for row, key in enumerate(("Feels like", "Humidity", "Wind", "Precipitation")):
+        icon_label = label(STAT_ICONS[key], css_class="weather-stat-icon")
+        icon_label.set_size_request(20, -1)
+        icon_label.set_halign(Gtk.Align.CENTER)
         key_label = label(key, css_class="weather-stat-key")
         value_label = label(stats.get(key, "—"), css_class="weather-stat-value")
-        stats_grid.attach(key_label, 0, row, 1, 1)
-        stats_grid.attach(value_label, 1, row, 1, 1)
+        stats_grid.attach(icon_label, 0, row, 1, 1)
+        stats_grid.attach(key_label, 1, row, 1, 1)
+        stats_grid.attach(value_label, 2, row, 1, 1)
         stat_labels[key] = value_label
     left_box.pack_start(stats_grid, False, False, 0)
     body_box.pack_start(left_box, False, False, 0)
@@ -270,7 +298,7 @@ def popup():
     content.pack_start(footer_label, False, False, 0)
 
     def set_footer(fetched_ts, note=""):
-        text = "wttr.in"
+        text = "\U000f0150  wttr.in"  # md-clock-outline
         if fetched_ts:
             text += f" · updated {time.strftime('%H:%M', time.localtime(fetched_ts))}"
         if note:
@@ -299,6 +327,7 @@ def popup():
         #weather-temp { color: #ede3f5; font-size: 28px; font-weight: 700; }
         #weather-description { color: #d2c1f3; font-size: 13px; }
         .weather-section { color: #776387; font-size: 11px; font-weight: 700; margin-top: 4px; }
+        .weather-stat-icon { color: #cf5aff; font-size: 15px; font-family: "Symbols Nerd Font"; }
         .weather-stat-key { color: #776387; font-size: 12px; }
         .weather-stat-value { color: #ede3f5; font-size: 12px; }
         .weather-row { color: #ede3f5; font-size: 13px; }
@@ -343,17 +372,20 @@ def popup():
                         f"{hour_label(entry.get('time', '0'))}\n"
                         f"{weather_icon(entry.get('weatherCode'))} "
                         f"{temp_of(entry)}{unit_suffix} · "
-                        f"{entry.get('precipMM', '—')} mm"
+                        f"{PRECIP_ICON}{entry.get('precipMM', '—')} mm"
                     )
                     label_widget.set_visible(True)
             for label_widget, day in zip(day_labels, days[1:]):
                 stamp = time.strptime(day.get("date", ""), "%Y-%m-%d")
                 weekday = WEEKDAYS_EN[stamp.tm_wday]
+                precip_total = day_precip_mm(day)
+                precip_text = f"{precip_total:.1f}" if precip_total is not None else "—"
                 label_widget.set_text(
                     f"{weekday} {stamp.tm_mday}. {MONTHS_SHORT[stamp.tm_mon - 1]}  "
                     f"{weather_icon((day.get('hourly') or [{}])[0].get('weatherCode'))}  "
                     f"{day.get('mintempC' if units == 'm' else 'mintempF', '—')}°–"
                     f"{day.get('maxtempC' if units == 'm' else 'maxtempF', '—')}°{unit_suffix[-1]}"
+                    f"  {PRECIP_ICON}{precip_text}mm"
                 )
                 label_widget.set_visible(True)
             set_footer(time.time())
