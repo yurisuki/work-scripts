@@ -260,6 +260,7 @@ Settings are in `~/.config/sioyek/prefs_user.config`; shortcuts are in
 | `b` / `gb` | Add / list document bookmarks |
 | `O` | Search recently opened PDFs |
 | `Ctrl+B` | Toggle scrollbar |
+| `Ctrl+Shift+D` | Drag the current PDF as a native file (same drag helper as Superfile in Kitty) |
 | `:` | Search all available commands |
 
 ## Personal settings
@@ -398,7 +399,8 @@ history; errors and warnings do. USB, Bluetooth, and charger events use distinct
 
 In Sioyek, `p` opens the current PDF in a new Brave window. `u` crops the current
 DHL label to 4×6 inches and opens the result in Brave. Cropped PDFs are kept in
-the runtime directory so Brave can continue reading them.
+the runtime directory so Brave can continue reading them. `Ctrl+Shift+D` starts a
+native drag of the current PDF file, matching Superfile's Kitty binding.
 Turning it off restores the previous DND setting.
 It prevents idle locking and screen blanking, while manual locking and suspend remain available.
 Idle blanking uses `hypr-dpms.sh`: waking first enables DPMS, then, if the output
