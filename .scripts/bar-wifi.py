@@ -596,8 +596,16 @@ def popup():
     views.add_named(saved_view, "saved")
     views.set_visible_child(main_box)
     content.pack_start(views, False, False, 0)
-    saved_button.connect("clicked", lambda button: views.set_visible_child(saved_view))
-    saved_back.connect("clicked", lambda button: views.set_visible_child(main_box))
+    def show_saved():
+        views.set_visible_child(saved_view)
+        saved_button.get_style_context().add_class("active")
+
+    def show_main():
+        views.set_visible_child(main_box)
+        saved_button.get_style_context().remove_class("active")
+
+    saved_button.connect("clicked", lambda button: show_saved())
+    saved_back.connect("clicked", lambda button: show_main())
 
     main_box.pack_start(section_title("CURRENT NETWORK"), False, False, 0)
 
