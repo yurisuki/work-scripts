@@ -3,11 +3,12 @@
 
 Invoked from the pulseaudio module's on-click. Run without arguments it
 toggles: if the popup is already open it closes, otherwise it opens.
-Sliders and mute buttons control the current default sink/source; the
-device rows below each slider switch the default device. When the default
-device offers several ports (e.g. speakers vs headphones on one card, which
-PipeWire reports as a single device), its ports are listed below the slider
-so one can be selected explicitly instead of relying on jack detection.
+Sliders and mute buttons control the current default sink/source. Below
+each slider, every sink/source is listed as a button that makes it the
+default device. When the default device offers several ports (e.g.
+speakers vs headphones on one card, which PipeWire reports as a single
+device), its ports are listed between the slider and the device list so one
+can be selected explicitly instead of relying on jack detection.
 """
 import os
 import re
@@ -227,7 +228,7 @@ def popup():
 
     gi.require_version("Gtk", "3.0")
     gi.require_version("GtkLayerShell", "0.1")
-    from gi.repository import Gtk, Gdk, GLib, GtkLayerShell
+    from gi.repository import Gtk, Gdk, GLib, GtkLayerShell, Pango
 
     try:
         PIDFILE.write_text(str(os.getpid()))
@@ -302,12 +303,6 @@ def popup():
         name_label.set_line_wrap(True)
         mute_button = Gtk.Button()
         mute_button.set_name("volume-mute")
-        toggle_button = Gtk.Button(label="⇄")
-        toggle_button.set_name("volume-toggle")
-        toggle_button.set_tooltip_text(
-            "Switch default output device" if kind == "sink"
-            else "Switch default input device"
-        )
         slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
         slider.set_draw_value(False)
         slider.set_size_request(220, -1)
@@ -323,23 +318,12 @@ def popup():
             pactl(toggle_mute, master, "toggle")
             refresh()
 
-        def on_toggle_default(_button):
-            devices = state["sinks"] if kind == "sink" else state["sources"]
-            names = [device_name for device_name, _desc, _port, _ports in devices]
-            current_name = state["sink"] if kind == "sink" else state["source"]
-            if len(names) < 2 or current_name not in names:
-                return
-            next_name = names[(names.index(current_name) + 1) % len(names)]
-            set_default(kind, next_name)
-            refresh()
-
         def on_value_changed(scale):
             if guard["updating"]:
                 return
             pactl(set_volume, master, f"{int(scale.get_value())}%")
 
         mute_button.connect("clicked", on_mute)
-        toggle_button.connect("clicked", on_toggle_default)
         slider.connect("value-changed", on_value_changed)
         slider.connect(
             "button-press-event",
@@ -352,18 +336,21 @@ def popup():
 
         ports_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         ports_box.set_no_show_all(True)  # visibility managed by rebuild_ports
+        devices_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        devices_box.set_no_show_all(True)  # visibility managed by rebuild_devices
+        devices_box.set_margin_top(4)
 
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         row.pack_start(mute_button, False, False, 0)
-        row.pack_start(toggle_button, False, False, 0)
         row.pack_start(slider, True, True, 0)
         row.pack_start(percent_label, False, False, 0)
         box.pack_start(name_label, False, False, 0)
         box.pack_start(row, False, False, 0)
         box.pack_start(ports_box, False, False, 0)
+        box.pack_start(devices_box, False, False, 0)
         return (
-            box, name_label, mute_button, toggle_button, slider, percent_label,
-            ports_box,
+            box, name_label, mute_button, slider, percent_label,
+            ports_box, devices_box,
         )
 
     header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -379,11 +366,11 @@ def popup():
     content.pack_start(header, False, False, 0)
 
     content.pack_start(section_title("OUTPUT"), False, False, 0)
-    sink_box, sink_name, sink_mute, sink_toggle, sink_slider, sink_percent, sink_ports_box = make_row("sink")
+    sink_box, sink_name, sink_mute, sink_slider, sink_percent, sink_ports_box, sink_devices_box = make_row("sink")
     content.pack_start(sink_box, False, False, 0)
 
     content.pack_start(section_title("INPUT"), False, False, 0)
-    source_box, source_name, source_mute, source_toggle, source_slider, source_percent, source_ports_box = make_row("source")
+    source_box, source_name, source_mute, source_slider, source_percent, source_ports_box, source_devices_box = make_row("source")
     content.pack_start(source_box, False, False, 0)
 
     def sink_mute_icon(volume, muted):
@@ -446,6 +433,71 @@ def popup():
         for child in box.get_children():
             child.show_all()
 
+    # Every sink/source at once, each row setting it as the default device
+    # (instead of cycling with a toggle button). Rebuilt only on changes,
+    # like the port rows above.
+    device_signatures = {"sink": None, "source": None}
+    devices_boxes = {"sink": sink_devices_box, "source": source_devices_box}
+
+    def rebuild_devices(kind, devices, default_name):
+        box = devices_boxes[kind]
+        box.set_visible(bool(devices))
+        signature = (
+            default_name,
+            tuple((name, desc, port, tuple(ports)) for name, desc, port, ports in devices),
+        )
+        if device_signatures[kind] == signature:
+            return
+        device_signatures[kind] = signature
+        for child in box.get_children():
+            box.remove(child)
+        for device_name, description, active_port, ports in devices:
+            is_default = device_name == default_name
+            button = Gtk.Button()
+            button.set_name("volume-device-row")
+            if is_default:
+                button.get_style_context().add_class("active")
+            active_description = next(
+                (desc for pname, desc, _avail in ports if pname == active_port),
+                active_port,
+            )
+            button.set_tooltip_text(
+                " · ".join(
+                    part
+                    for part in (
+                        "Default" if is_default else "Set as default",
+                        active_description,
+                    )
+                    if part
+                )
+            )
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            icon_label = Gtk.Label(xalign=0.5)
+            icon_label.set_text(device_icon(kind, device_name, description, active_port))
+            icon_label.set_name("volume-device-icon")
+            icon_label.set_size_request(24, -1)
+            name_label = Gtk.Label(xalign=0)
+            name_label.set_text(description)
+            name_label.set_name("volume-device-name")
+            name_label.set_ellipsize(Pango.EllipsizeMode.END)
+            meta_label = Gtk.Label(xalign=1)
+            meta_label.set_text("Default" if is_default else "Set default")
+            meta_label.set_name("volume-device-meta")
+            inner.pack_start(icon_label, False, False, 0)
+            inner.pack_start(name_label, True, True, 0)
+            inner.pack_start(meta_label, False, False, 0)
+            button.add(inner)
+
+            def on_set_default(_button, dev=device_name, was_default=is_default):
+                if not was_default:
+                    set_default(kind, dev)
+                    refresh()
+
+            button.connect("clicked", on_set_default)
+            box.pack_start(button, False, False, 0)
+        for child in box.get_children():
+            child.show_all()
+
     def apply_state(new_state):
         guard["updating"] = True
         try:
@@ -457,15 +509,6 @@ def popup():
                 f"{device_icon('source', new_state['source'], new_state['source_description'], current_port(new_state['sources'], new_state['source']))}"
                 f"  {new_state['source_description']} · default"
             )
-            for button, devices in (
-                (sink_toggle, new_state["sinks"]),
-                (source_toggle, new_state["sources"]),
-            ):
-                context = button.get_style_context()
-                if len(devices) > 1:
-                    context.add_class("active")
-                else:
-                    context.remove_class("active")
             sink_slider.set_value(new_state["sink_volume"])
             source_slider.set_value(new_state["source_volume"])
             sink_percent.set_text(f"{new_state['sink_volume']}%")
@@ -495,6 +538,8 @@ def popup():
                 new_state["source_ports"],
                 current_port(new_state["sources"], new_state["source"]),
             )
+            rebuild_devices("sink", new_state["sinks"], new_state["sink"])
+            rebuild_devices("source", new_state["sources"], new_state["source"])
         finally:
             guard["updating"] = False
 
@@ -522,14 +567,26 @@ def popup():
         #volume-section { color: #776387; font-size: 11px; font-weight: 700; margin-top: 4px; }
         #volume-device { color: #ede3f5; font-size: 13px; }
         #volume-percent { color: #d2c1f3; font-size: 13px; }
-        #volume-nav, #volume-mute, #volume-toggle {
+        #volume-nav, #volume-mute {
             background: #241a30; color: #b4a3c4; border: 1px solid #493455;
             border-radius: 8px; min-width: 28px; min-height: 28px; padding: 0;
             font-family: "Symbols Nerd Font"; font-size: 15px;
         }
-        #volume-nav:hover, #volume-mute:hover, #volume-toggle:hover { background: #362442; color: #ede3f5; }
-        #volume-toggle.active { color: #cf5aff; border-color: #cf5aff; }
+        #volume-nav:hover, #volume-mute:hover { background: #362442; color: #ede3f5; }
         #volume-mute.muted { color: #ff799d; background: #36202c; }
+        #volume-device-row {
+            background: transparent; color: #ede3f5; border: 1px solid transparent;
+            border-radius: 8px; min-height: 34px; padding: 2px 8px;
+        }
+        #volume-device-row:hover { background: #362442; }
+        #volume-device-row.active { background: #362442; border-color: #cf5aff; }
+        #volume-device-icon { color: #d2c1f3; font-size: 15px; font-family: "Symbols Nerd Font"; }
+        #volume-device-name { color: #ede3f5; font-size: 13px; }
+        #volume-device-meta { color: #776387; font-size: 12px; }
+        #volume-device-row:hover #volume-device-meta { color: #ede3f5; }
+        #volume-device-row.active #volume-device-icon { color: #cf5aff; }
+        #volume-device-row.active #volume-device-name { color: #cf5aff; font-weight: 700; }
+        #volume-device-row.active #volume-device-meta { color: #cf5aff; }
         #volume-port {
             background: transparent; color: #b4a3c4; border: 1px solid #493455;
             border-radius: 8px; padding: 4px 8px; font-size: 12px;
