@@ -945,12 +945,11 @@ def popup():
             button.connect("clicked", on_connect_saved)
             row.pack_start(button, True, True, 0)
             if not entry["security"].upper().endswith("EAP"):
-                qr_button = Gtk.Button(label="󰐲")
-                # Same optical-centering shift as the header Wi-Fi glyph.
-                qr_button.get_child().set_markup('<span rise="-7000">󰐲</span>')
-                qr_button.set_name("wifi-qr")
-                qr_button.set_valign(Gtk.Align.CENTER)
-                qr_button.set_tooltip_text(f"Show QR code for {ssid}")
+                # Same button and font size as the ✕ next to it; only the
+                # glyph's optical centering (rise) differs, like the
+                # header Wi-Fi glyph.
+                qr_button = nav_button("󰐲", f"Show QR code for {ssid}")
+                qr_button.get_child().set_markup('<span rise="-4096">󰐲</span>')
                 qr_button.connect(
                     "clicked",
                     lambda _b, e=entry: on_qr_clicked(
@@ -1143,12 +1142,6 @@ def popup():
         #wifi-scroll { background: transparent; border: none; }
         #wifi-scroll viewport { background: transparent; }
         #wifi-password-title { color: #ede3f5; font-size: 13px; font-weight: 700; }
-        #wifi-qr {
-            background: #241a30; color: #b4a3c4; border: 1px solid #493455;
-            border-radius: 8px; min-width: 28px; min-height: 28px; padding: 0;
-            font-family: "Symbols Nerd Font"; font-size: 24px;
-        }
-        #wifi-qr:hover { background: #362442; color: #ede3f5; }
         #wifi-qr-title { color: #ede3f5; font-size: 13px; font-weight: 700; }
         #wifi-entry {
             background: #241a30; color: #ede3f5; border: 1px solid #493455;
