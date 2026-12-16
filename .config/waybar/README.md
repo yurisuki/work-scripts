@@ -55,7 +55,7 @@ Restart the bar after locale changes with Super+Ctrl+R, or log in again.
 Waybar restarts automatically after an exit; startup errors are saved to
 ~/.local/state/waybar/session.log (or under $XDG_STATE_HOME).
 Dependencies: waybar, kitty, networkmanager,
-wiremix, calcure, bluez, bluetui, brightnessctl, ddcutil, python.
+wiremix, bluez, bluetui, brightnessctl, ddcutil, python.
 
 Clipboard image entries show cached 64 px previews in Rofi. Original image data is
 copied on Enter; Shift+Delete removes the selected entry and its preview. Ctrl+Delete clears the whole history after confirmation. Thumbnails
