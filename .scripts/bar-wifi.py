@@ -1058,7 +1058,14 @@ def popup():
                 button.add(inner)
                 row.pack_start(button, True, True, 0)
                 network_list.pack_start(row, False, False, 0)
-            scroll.set_size_request(-1, min(312, max(36, len(networks) * 38)))
+            # Grow with the number of visible networks (up to near the
+            # bottom of the screen) instead of scrolling after a few rows.
+            max_height = 600
+            if monitor is not None:
+                max_height = max(240, min(600, monitor.get_geometry().height - 300))
+            scroll.set_size_request(
+                -1, min(max_height, max(36, len(networks) * 42))
+            )
         network_list.show_all()
 
     def on_radio_toggle(_button):
