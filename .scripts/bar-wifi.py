@@ -718,7 +718,11 @@ def popup():
         current_detail.set_text(detail)
         disconnect_button.set_visible(new_state["wifi_connected"])
         on = new_state["radio_on"]
-        radio_button.set_label("󰖩" if on else "󰖪")
+        # The md-wifi glyph's ink sits high in its em box, so shift it down
+        # a touch to look centered in the button.
+        radio_button.get_child().set_markup(
+            f'<span rise="-4096">{"󰖩" if on else "󰖪"}</span>'
+        )
         radio_button.set_tooltip_text("Turn Wi-Fi off" if on else "Turn Wi-Fi on")
         context = radio_button.get_style_context()
         if on:
@@ -1139,8 +1143,8 @@ def popup():
         #wifi-password-title { color: #ede3f5; font-size: 13px; font-weight: 700; }
         #wifi-qr {
             background: #241a30; color: #b4a3c4; border: 1px solid #493455;
-            border-radius: 8px; min-width: 28px; min-height: 28px; padding: 0 8px;
-            font-family: "Symbols Nerd Font"; font-size: 16px;
+            border-radius: 8px; min-width: 28px; min-height: 28px; padding: 0;
+            font-family: "Symbols Nerd Font"; font-size: 20px;
         }
         #wifi-qr:hover { background: #362442; color: #ede3f5; }
         #wifi-qr-title { color: #ede3f5; font-size: 13px; font-weight: 700; }
