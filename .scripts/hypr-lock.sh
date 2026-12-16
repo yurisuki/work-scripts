@@ -27,4 +27,14 @@ export HYPRLOCK_WALLPAPER="$lock_wallpaper"
 # Resolve every label to a literal value before Hyprlock starts, so nothing
 # pops in later while the screen is locked.
 lock_config=$(python3 "$HOME/.scripts/hypr-lock-config.py") || exit 1
-exec hyprlock -c "$lock_config" "$@"
+
+# Record notifications arriving while locked; summarise them on unlock.
+"$HOME/.scripts/lock-notification-summary.py" begin || true
+
+set +e
+hyprlock -c "$lock_config" "$@"
+lock_status=$?
+set -e
+
+"$HOME/.scripts/lock-notification-summary.py" end || true
+exit "$lock_status"

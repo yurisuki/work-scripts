@@ -168,6 +168,14 @@ notifications, tasks, music and artwork stay live. The clock uses Stencilia by
 Manfred Klein (100 % free, https://www.dafont.com/stencilia.font), stored as
 `.local/share/fonts/Stencilia.ttf` with its family name normalized to `Stencilia`.
 
+While locked, `lock-notification-summary.py` records incoming notifications
+(SwayNC only exposes a total count, so it watches `Notify` calls with
+dbus-monitor). On unlock it shows a summary popup with per-app counts, the
+latest examples and each notification's own icon, following the
+`notification-visibility` rules from the SwayNC config; the plain text copy
+also lands in the notification centre (the Lock Summary rule is muted).
+Nothing is shown when no visible notifications arrived during the lock.
+
 ## Fingerprint login and lock
 
 Fingerprint support is optional. Without a working reader, Hyprlock and login use

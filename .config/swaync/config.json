@@ -20,6 +20,10 @@
   "notification-grouping": true,
   "hide-on-clear": false,
   "notification-visibility": {
+    "lock-summary": {
+      "state": "muted",
+      "app-name": "^Lock Summary$"
+    },
     "quote-notifications": {
       "state": "transient",
       "app-name": "^move_and_open$"
