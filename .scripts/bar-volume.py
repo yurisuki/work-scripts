@@ -15,6 +15,7 @@ from pathlib import Path
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
 PIDFILE = RUNTIME / "violet-volume.pid"
 WEATHER_PIDFILE = RUNTIME / "violet-weather.pid"
+WIFI_PIDFILE = RUNTIME / "violet-wifi.pid"
 
 
 def _popup_pid(pidfile, marker):
@@ -41,6 +42,9 @@ def toggle():
     weather = _popup_pid(WEATHER_PIDFILE, b"bar-weather-popup")
     if weather is not None:
         _kill(weather)
+    wifi = _popup_pid(WIFI_PIDFILE, b"bar-wifi")
+    if wifi is not None:
+        _kill(wifi)
     subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), "popup"],
         stdout=subprocess.DEVNULL,

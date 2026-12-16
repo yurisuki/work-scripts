@@ -22,6 +22,7 @@ from weather_common import error_message, read_settings, weather_icon
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
 PIDFILE = RUNTIME / "violet-weather.pid"
 VOLUME_PIDFILE = RUNTIME / "violet-volume.pid"
+WIFI_PIDFILE = RUNTIME / "violet-wifi.pid"
 CACHE = Path.home() / ".cache/waybar/weather.json"
 
 # Month abbreviations in the clock's cs_CZ locale (e.g. "pro" in "16 pro").
@@ -53,6 +54,9 @@ def toggle():
     volume = _popup_pid(VOLUME_PIDFILE, b"bar-volume")
     if volume is not None:
         _kill(volume)
+    wifi = _popup_pid(WIFI_PIDFILE, b"bar-wifi")
+    if wifi is not None:
+        _kill(wifi)
     subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), "popup"],
         stdout=subprocess.DEVNULL,

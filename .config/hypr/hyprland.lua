@@ -389,7 +389,7 @@ hl.layer_rule({
 -- Bar/dropdown popups open instantly; fading only shows the windows below.
 hl.layer_rule({
 	name = "popup-no-animation",
-	match = { namespace = "^(violet-volume|violet-calendar|violet-weather|lock-summary)$" },
+	match = { namespace = "^(violet-volume|violet-calendar|violet-weather|violet-wifi|lock-summary)$" },
 	no_anim = true,
 })
 

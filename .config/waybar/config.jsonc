@@ -83,7 +83,8 @@
     "format-ethernet": "󰈀",
     "format-disconnected": "󰖪",
     "tooltip-format": "{ifname} · {ipaddr}",
-    "on-click": "hyprctl eval 'open_network()'",
+    "on-click": "python3 ~/.scripts/bar-wifi.py",
+    "on-click-right": "hyprctl eval 'open_network()'",
     "max-length": 22
   },
   "custom/internet": {

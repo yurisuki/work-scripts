@@ -277,6 +277,10 @@ Settings are in `~/.config/sioyek/prefs_user.config`; shortcuts are in
 - Weather: click its bar icon, edit `~/.config/waybar/weather.json`, set `location`
   to your town/address or coordinates. Empty location disables requests. Data comes
   from wttr.in, cached for 30 minutes; the location is sent to that service.
+- Network: click the Wi-Fi/Ethernet icon in the bar for a popup with the current
+  connection, nearby networks, and connect/disconnect actions (new secured
+  networks ask for a password inline). Right-click opens nmtui instead;
+  Super+W also opens nmtui.
 - Bar: `~/.config/waybar/config.jsonc` and `style.css`. Press Super+Ctrl+R after changes.
   Waybar restarts automatically if it exits during the Hyprland session. Startup
   errors are saved to `~/.local/state/waybar/session.log` (or under `$XDG_STATE_HOME`).
