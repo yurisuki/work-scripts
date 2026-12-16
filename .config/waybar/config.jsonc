@@ -19,11 +19,11 @@
     "tray",
     "custom/ticktick",
     "custom/weather",
+    "custom/bluetooth",
     "group/system-status",
     "custom/updates",
     "custom/printer",
     "battery",
-    "custom/bluetooth",
     "custom/notification",
     "custom/power"
   ],
