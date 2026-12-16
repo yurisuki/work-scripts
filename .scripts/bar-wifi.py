@@ -5,9 +5,10 @@ Invoked from the network module's on-click. Run without arguments it toggles:
 if the popup is already open it closes, otherwise it opens detached. Opens
 instantly from NetworkManager's cached scan, then rescans in a background
 thread (same pattern as the weather popup). Saved and open networks connect
-on click; a new secured network asks for its password inline. A separate
-section lists every saved connection (also out of range ones) with actions
-to connect, show its QR code, or remove it.
+on click; a new secured network asks for its password inline. The bookmark
+button in the header opens a separate saved-networks view listing every
+saved connection (also out of range ones) with actions to connect, show
+its QR code, or remove it.
 """
 import os
 import re
@@ -561,11 +562,13 @@ def popup():
     title_label.set_name("wifi-title")
     radio_button = nav_button("󰖩", "Turn Wi-Fi off")
     rescan_button = nav_button("↻", "Rescan networks")
+    saved_button = nav_button("\U000f00c0", "Saved networks")
     close_button = nav_button("✕", "Close")
     close_button.connect("clicked", lambda button: Gtk.main_quit())
     header.pack_start(title_label, True, True, 0)
     header.pack_start(radio_button, False, False, 0)
     header.pack_start(rescan_button, False, False, 0)
+    header.pack_start(saved_button, False, False, 0)
     header.pack_start(close_button, False, False, 0)
     content.pack_start(header, False, False, 0)
 
@@ -575,7 +578,28 @@ def popup():
         label.set_name("wifi-section")
         return label
 
-    content.pack_start(section_title("CURRENT NETWORK"), False, False, 0)
+    # Two views: the main current/available list, and a separate
+    # saved-networks menu reached through the header bookmark button.
+    main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    saved_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    saved_header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    saved_back = nav_button("‹", "Back")
+    saved_title = Gtk.Label(xalign=0)
+    saved_title.set_text("Saved networks")
+    saved_title.set_name("wifi-title")
+    saved_header.pack_start(saved_back, False, False, 0)
+    saved_header.pack_start(saved_title, True, True, 0)
+    saved_view.pack_start(saved_header, False, False, 0)
+    views = Gtk.Stack()
+    views.set_transition_type(Gtk.StackTransitionType.NONE)
+    views.add_named(main_box, "main")
+    views.add_named(saved_view, "saved")
+    views.set_visible_child(main_box)
+    content.pack_start(views, False, False, 0)
+    saved_button.connect("clicked", lambda button: views.set_visible_child(saved_view))
+    saved_back.connect("clicked", lambda button: views.set_visible_child(main_box))
+
+    main_box.pack_start(section_title("CURRENT NETWORK"), False, False, 0)
 
     current_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
     current_icon = Gtk.Label(xalign=0.5)
@@ -597,9 +621,9 @@ def popup():
     current_row.pack_start(current_icon, False, False, 0)
     current_row.pack_start(current_text, True, True, 0)
     current_row.pack_start(disconnect_button, False, False, 0)
-    content.pack_start(current_row, False, False, 0)
+    main_box.pack_start(current_row, False, False, 0)
 
-    content.pack_start(section_title("AVAILABLE NETWORKS"), False, False, 0)
+    main_box.pack_start(section_title("AVAILABLE NETWORKS"), False, False, 0)
 
     scroll = Gtk.ScrolledWindow()
     scroll.set_name("wifi-scroll")
@@ -607,13 +631,15 @@ def popup():
     scroll.set_size_request(-1, 36)
     network_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
     scroll.add(network_list)
-    content.pack_start(scroll, False, False, 0)
+    main_box.pack_start(scroll, False, False, 0)
 
-    saved_title = section_title("SAVED NETWORKS")
-    content.pack_start(saved_title, False, False, 0)
     saved_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
     saved_box.set_no_show_all(True)  # visibility managed by rebuild_saved
-    content.pack_start(saved_box, False, False, 0)
+    saved_view.pack_start(saved_box, False, False, 0)
+    saved_empty = Gtk.Label(xalign=0)
+    saved_empty.set_text("No saved networks.")
+    saved_empty.set_name("wifi-detail")
+    saved_view.pack_start(saved_empty, False, False, 0)
 
     password_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     password_box.set_no_show_all(True)  # shown only for a new secured network
@@ -891,7 +917,7 @@ def popup():
         """All saved connections: connect on row click, QR glyph shows the
         QR code, ✕ removes the connection. Rebuilt only on changes."""
         entries = new_state["saved_networks"]
-        saved_title.set_visible(bool(entries))
+        saved_empty.set_visible(not entries)
         saved_box.set_visible(bool(entries))
         signature = tuple(
             (e["ssid"], e["uuid"], e["security"], e["active"]) for e in entries
