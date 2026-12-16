@@ -4,7 +4,10 @@
 Invoked from the pulseaudio module's on-click. Run without arguments it
 toggles: if the popup is already open it closes, otherwise it opens.
 Sliders and mute buttons control the current default sink/source; the
-device rows below each slider switch the default device.
+device rows below each slider switch the default device. When the default
+device offers several ports (e.g. speakers vs headphones on one card, which
+PipeWire reports as a single device), its ports are listed below the slider
+so one can be selected explicitly instead of relying on jack detection.
 """
 import os
 import re
@@ -80,34 +83,87 @@ def device_icon(kind, name, description="", port=""):
     return "󰓃" if kind == "sink" else "󰍬"
 
 
+def _parse_port_line(stripped):
+    """(name, description, available) from a pactl Ports: entry, or None.
+
+    Entries look like ``analog-output-headphones: Sluchátka (type: Headphones,
+    priority: 9900, availability group: Legacy 5, available)``. ``available``
+    is True/False, or None when PipeWire reports it as unknown.
+    """
+    name, sep, rest = stripped.partition(":")
+    if not sep or not name.strip():
+        return None
+    description = rest.strip()
+    available = None
+    if "(" in description:
+        description, _, tail = description.partition("(")
+        description = description.strip()
+        if "not available" in tail:
+            available = False
+        elif "availability unknown" in tail:
+            available = None
+        elif "available" in tail:
+            available = True
+    return name.strip(), description, available
+
+
 def list_devices(kind):
-    """[(name, description, port)] for sinks/sources; monitors excluded."""
+    """[(name, description, active_port, ports)] for sinks/sources.
+
+    ``ports`` is [(port_name, description, available_or_None)]; monitors
+    (``*.monitor`` sources) are excluded.
+    """
     devices = []
     current = None
+    ports_indent = None
 
     def flush():
-        nonlocal current
+        nonlocal current, ports_indent
         if current and current.get("name"):
             name = current["name"]
             if not (kind == "sources" and name.endswith(".monitor")):
                 devices.append(
-                    (name, current.get("description") or name, current.get("port", ""))
+                    (
+                        name,
+                        current.get("description") or name,
+                        current.get("port", ""),
+                        current.get("ports", []),
+                    )
                 )
         current = None
+        ports_indent = None
 
     for line in pactl("list", kind).splitlines():
         stripped = line.strip()
         if stripped.startswith(("Sink #", "Source #")):
             flush()
             current = {}
-        elif current is not None and stripped.startswith("Name:"):
+            continue
+        if current is None:
+            continue
+        indent = len(line) - len(line.lstrip("\t "))
+        if ports_indent is not None and indent > ports_indent and stripped:
+            port = _parse_port_line(stripped)
+            if port is not None:
+                current.setdefault("ports", []).append(port)
+            continue
+        ports_indent = None
+        if stripped.startswith("Ports:"):
+            current.setdefault("ports", [])
+            ports_indent = indent
+        elif stripped.startswith("Name:") and "name" not in current:
             current["name"] = stripped.split(":", 1)[1].strip()
-        elif current is not None and stripped.startswith("Description:"):
+        elif stripped.startswith("Description:"):
             current["description"] = stripped.split(":", 1)[1].strip()
-        elif current is not None and stripped.startswith("Active Port:"):
+        elif stripped.startswith("Active Port:"):
             current["port"] = stripped.split(":", 1)[1].strip()
     flush()
     return devices
+
+
+def set_port(kind, name, port):
+    """Set the active port of a sink/source (e.g. speakers vs headphones)."""
+    pactl("set-sink-port" if kind == "sink" else "set-source-port", name, port)
 
 
 def set_default(kind, name):
@@ -137,10 +193,16 @@ def get_state():
             source_name = line.split(":", 1)[1].strip()
 
     def description(devices, name):
-        for device_name, device_description, _port in devices:
+        for device_name, device_description, _port, _ports in devices:
             if device_name == name:
                 return device_description
         return name or "Unknown device"
+
+    def ports_of(devices, name):
+        for device_name, _desc, _port, ports in devices:
+            if device_name == name:
+                return ports
+        return []
 
     sinks = list_devices("sinks")
     sources = list_devices("sources")
@@ -151,6 +213,8 @@ def get_state():
         "source_description": description(sources, source_name),
         "sinks": sinks,
         "sources": sources,
+        "sink_ports": ports_of(sinks, sink_name),
+        "source_ports": ports_of(sources, source_name),
         "sink_volume": parse_percent(pactl("get-sink-volume", "@DEFAULT_SINK@")),
         "source_volume": parse_percent(pactl("get-source-volume", "@DEFAULT_SOURCE@")),
         "sink_muted": pactl("get-sink-mute", "@DEFAULT_SINK@").strip().endswith("yes"),
@@ -261,7 +325,7 @@ def popup():
 
         def on_toggle_default(_button):
             devices = state["sinks"] if kind == "sink" else state["sources"]
-            names = [device_name for device_name, _desc, _port in devices]
+            names = [device_name for device_name, _desc, _port, _ports in devices]
             current_name = state["sink"] if kind == "sink" else state["source"]
             if len(names) < 2 or current_name not in names:
                 return
@@ -286,6 +350,9 @@ def popup():
             lambda _w, _e: guard.update(dragging=False) or False,
         )
 
+        ports_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        ports_box.set_no_show_all(True)  # visibility managed by rebuild_ports
+
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         row.pack_start(mute_button, False, False, 0)
         row.pack_start(toggle_button, False, False, 0)
@@ -293,7 +360,11 @@ def popup():
         row.pack_start(percent_label, False, False, 0)
         box.pack_start(name_label, False, False, 0)
         box.pack_start(row, False, False, 0)
-        return box, name_label, mute_button, toggle_button, slider, percent_label
+        box.pack_start(ports_box, False, False, 0)
+        return (
+            box, name_label, mute_button, toggle_button, slider, percent_label,
+            ports_box,
+        )
 
     header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     title_label = Gtk.Label(xalign=0)
@@ -308,11 +379,11 @@ def popup():
     content.pack_start(header, False, False, 0)
 
     content.pack_start(section_title("OUTPUT"), False, False, 0)
-    sink_box, sink_name, sink_mute, sink_toggle, sink_slider, sink_percent = make_row("sink")
+    sink_box, sink_name, sink_mute, sink_toggle, sink_slider, sink_percent, sink_ports_box = make_row("sink")
     content.pack_start(sink_box, False, False, 0)
 
     content.pack_start(section_title("INPUT"), False, False, 0)
-    source_box, source_name, source_mute, source_toggle, source_slider, source_percent = make_row("source")
+    source_box, source_name, source_mute, source_toggle, source_slider, source_percent, source_ports_box = make_row("source")
     content.pack_start(source_box, False, False, 0)
 
     def sink_mute_icon(volume, muted):
@@ -322,10 +393,58 @@ def popup():
         return "󰕿" if volume <= 33 else "󰖀" if volume <= 66 else "󰕾"
 
     def current_port(devices, current):
-        for device_name, _desc, port in devices:
+        for device_name, _desc, port, _ports in devices:
             if device_name == current:
                 return port
         return ""
+
+    # Port buttons are rebuilt only when the device, its ports, their
+    # availability, or the active port changes (jack events show up here);
+    # rebuilding on every poll would flicker under the pointer.
+    port_signatures = {"sink": None, "source": None}
+    ports_boxes = {"sink": sink_ports_box, "source": source_ports_box}
+
+    def rebuild_ports(kind, device_name, ports, active_port):
+        box = ports_boxes[kind]
+        box.set_visible(len(ports) > 1)
+        signature = (device_name, active_port, tuple(ports))
+        if port_signatures[kind] == signature:
+            return
+        port_signatures[kind] = signature
+        for child in box.get_children():
+            box.remove(child)
+        if len(ports) < 2 or not device_name:
+            return
+        for port_name, port_description, available in ports:
+            button = Gtk.Button()
+            button.set_name("volume-port")
+            context = button.get_style_context()
+            if port_name == active_port:
+                context.add_class("active")
+            if available is False:
+                context.add_class("unavailable")
+            button.set_tooltip_text(
+                port_name + (" (not available)" if available is False else "")
+            )
+            label = Gtk.Label(xalign=0)
+            label.set_name("volume-port-label")
+            label.set_text(
+                f"{device_icon(kind, port_name, port_description)}"
+                f"  {port_description or port_name}"
+            )
+            button.add(label)
+
+            def on_port(_button, p=port_name, a=active_port, dev=device_name, k=kind):
+                if p != a:
+                    set_port(k, dev, p)
+                    refresh()
+
+            button.connect("clicked", on_port)
+            box.pack_start(button, False, False, 0)
+        # box has no_show_all set, so show_all on it would not recurse to the
+        # buttons; show each button (and its label) explicitly.
+        for child in box.get_children():
+            child.show_all()
 
     def apply_state(new_state):
         guard["updating"] = True
@@ -364,6 +483,18 @@ def popup():
                     context.add_class("muted")
                 else:
                     context.remove_class("muted")
+            rebuild_ports(
+                "sink",
+                new_state["sink"],
+                new_state["sink_ports"],
+                current_port(new_state["sinks"], new_state["sink"]),
+            )
+            rebuild_ports(
+                "source",
+                new_state["source"],
+                new_state["source_ports"],
+                current_port(new_state["sources"], new_state["source"]),
+            )
         finally:
             guard["updating"] = False
 
@@ -399,6 +530,18 @@ def popup():
         #volume-nav:hover, #volume-mute:hover, #volume-toggle:hover { background: #362442; color: #ede3f5; }
         #volume-toggle.active { color: #cf5aff; border-color: #cf5aff; }
         #volume-mute.muted { color: #ff799d; background: #36202c; }
+        #volume-port {
+            background: transparent; color: #b4a3c4; border: 1px solid #493455;
+            border-radius: 8px; padding: 4px 8px; font-size: 12px;
+        }
+        #volume-port:hover { background: #362442; }
+        #volume-port.unavailable { color: #776387; }
+        #volume-port.active { color: #cf5aff; border-color: #cf5aff; background: #362442; }
+        #volume-port-label { color: #b4a3c4; font-family: Inter, "Symbols Nerd Font"; font-size: 12px; }
+        #volume-port:hover #volume-port-label { color: #ede3f5; }
+        #volume-port.unavailable #volume-port-label { color: #776387; }
+        #volume-port.active #volume-port-label { color: #cf5aff; }
+        #volume-port.unavailable:hover #volume-port-label { color: #ede3f5; }
         #violet-volume scale trough { background: #241a30; border: 1px solid #493455; border-radius: 8px; min-height: 6px; }
         #violet-volume scale highlight { background: #cf5aff; border-radius: 8px; }
         #violet-volume scale slider { background: #ede3f5; border: none; border-radius: 8px; min-width: 14px; min-height: 14px; }
@@ -408,8 +551,8 @@ def popup():
         Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
     )
 
-    apply_state(state)
     window.show_all()
+    apply_state(state)  # after show_all so visibility choices (ports) stick
     GLib.timeout_add(1000, poll)
     Gtk.main()
     try:

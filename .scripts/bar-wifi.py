@@ -628,6 +628,10 @@ def popup():
             password_title.set_text(f"Password for {network['ssid']}")
             password_entry.set_text("")
             password_box.set_visible(True)
+            # password_box has no_show_all set; show_all on it would not
+            # recurse to the entry row, so show its children explicitly.
+            for child in password_box.get_children():
+                child.show_all()
             set_status("")
             GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.EXCLUSIVE)
             password_entry.grab_focus()
@@ -854,9 +858,9 @@ def popup():
         Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
     )
 
-    apply_state(state)
-    rebuild_networks(state)
     window.show_all()
+    apply_state(state)  # after show_all so visibility choices (Disconnect) stick
+    rebuild_networks(state)
     # Fresh scan in the background, like the weather popup's forecast fetch;
     # run_background clears the status label when it completes.
     if state["radio_on"] and state["wifi_device"]:
