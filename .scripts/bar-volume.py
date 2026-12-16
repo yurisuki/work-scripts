@@ -465,7 +465,7 @@ def popup():
                 " · ".join(
                     part
                     for part in (
-                        "Default" if is_default else "Set as default",
+                        "Default" if is_default else "",
                         active_description,
                     )
                     if part
@@ -481,7 +481,7 @@ def popup():
             name_label.set_name("volume-device-name")
             name_label.set_ellipsize(Pango.EllipsizeMode.END)
             meta_label = Gtk.Label(xalign=1)
-            meta_label.set_text("Default" if is_default else "Set default")
+            meta_label.set_text("Default" if is_default else "")
             meta_label.set_name("volume-device-meta")
             inner.pack_start(icon_label, False, False, 0)
             inner.pack_start(name_label, True, True, 0)
