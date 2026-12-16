@@ -8,6 +8,7 @@ thread (same pattern as the weather popup). Saved and open networks connect
 on click; a new secured network asks for its password inline.
 """
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -231,6 +232,113 @@ def saved_connections():
     return saved
 
 
+def _qr_escape(value):
+    """Escape a field value for the WIFI: QR payload format."""
+    return (
+        value.replace("\\", "\\\\")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+        .replace('"', '\\"')
+        .replace(":", "\\:")
+    )
+
+
+def wifi_qr_payload(ssid, security, password=None):
+    """ZXing WIFI: payload, e.g. 'WIFI:T:WPA2;S:Home;P:secret;;'."""
+    sec = (security or "").upper()
+    if "WPA3" in sec:
+        auth = "WPA3"
+    elif "WPA2" in sec:
+        auth = "WPA2"
+    elif "WPA" in sec:
+        auth = "WPA"
+    elif "WEP" in sec:
+        auth = "WEP"
+    else:
+        auth = "nopass"
+    payload = f"WIFI:T:{auth};S:{_qr_escape(ssid)};"
+    if password:
+        payload += f"P:{_qr_escape(password)};"
+    return payload + ";"
+
+
+def _secret_args(field, uuid, privileged):
+    args = ["nmcli", "-s", "-t", "-f", field, "connection", "show", uuid]
+    return ["pkexec", *args] if privileged else args
+
+
+def _read_secret(field, uuid, privileged):
+    """(password_or_None, error) for one secret field of a connection.
+
+    Unprivileged reads work for keyring-held secrets when a secret agent is
+    running. System connections keep secrets in root-only profile files and
+    NetworkManager refuses to disclose them to unprivileged callers, hence
+    the pkexec fallback (polkit dialog) for those.
+    """
+    try:
+        proc = subprocess.run(
+            _secret_args(field, uuid, privileged),
+            capture_output=True,
+            text=True,
+            timeout=120 if privileged else 10,
+            env={**os.environ, "LC_ALL": "C"},
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return None, "Timed out waiting for authentication"
+    except (OSError, subprocess.SubprocessError):
+        return None, "nmcli unavailable"
+    if proc.returncode != 0:
+        lines = (proc.stderr or proc.stdout or "").strip().splitlines()
+        message = lines[0] if lines else "Could not read the saved password"
+        if message.startswith("Error: "):
+            message = message[len("Error: "):]
+        return None, message[:140]
+    return parse_kv(proc.stdout).get(field, "") or None, ""
+
+
+def saved_password(uuid, security):
+    """(ok, password_or_error) for a saved connection.
+
+    Open networks need no password. Secured ones read the stored PSK (or
+    WEP key); that may prompt to unlock the keyring or authenticate via
+    polkit, so callers run this off the UI thread.
+    """
+    sec = (security or "").upper()
+    if not sec or sec == "--":
+        return True, None
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", uuid or ""):
+        return False, "Invalid saved connection"
+    field = (
+        "802-11-wireless-security.wep-key0"
+        if "WEP" in sec and "WPA" not in sec
+        else "802-11-wireless-security.psk"
+    )
+    password, _error = _read_secret(field, uuid, privileged=False)
+    if password:
+        return True, password
+    password, error = _read_secret(field, uuid, privileged=True)
+    if password:
+        return True, password
+    return False, error or "Saved password not available"
+
+
+def qr_png(payload):
+    """PNG bytes for a QR payload from qrencode(1), or None if unavailable."""
+    try:
+        proc = subprocess.run(
+            ["qrencode", "-o", "-", "-s", "6", "-m", "2", payload],
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not proc.stdout.startswith(b"\x89PNG"):
+        return None
+    return proc.stdout
+
+
 def wifi_connect_args(ssid, device="", bssid="", password=None):
     args = ["device", "wifi", "connect", ssid]
     if password:
@@ -320,7 +428,7 @@ def popup():
 
     gi.require_version("Gtk", "3.0")
     gi.require_version("GtkLayerShell", "0.1")
-    from gi.repository import Gtk, Gdk, GLib, GtkLayerShell, Pango
+    from gi.repository import Gtk, Gdk, GdkPixbuf, GLib, GtkLayerShell, Pango
 
     try:
         PIDFILE.write_text(str(os.getpid()))
@@ -495,6 +603,29 @@ def popup():
     password_box.set_visible(False)
     content.pack_start(password_box, False, False, 0)
 
+    qr_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    qr_box.set_no_show_all(True)  # shown by the QR button of a saved network
+    qr_header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    qr_title = Gtk.Label(xalign=0)
+    qr_title.set_name("wifi-qr-title")
+    qr_close = nav_button("✕", "Hide QR code")
+    qr_header.pack_start(qr_title, True, True, 0)
+    qr_header.pack_start(qr_close, False, False, 0)
+    qr_image = Gtk.Image()
+    qr_image.set_halign(Gtk.Align.CENTER)
+    qr_caption = Gtk.Label(xalign=0.5)
+    qr_caption.set_name("wifi-detail")
+    qr_box.pack_start(qr_header, False, False, 0)
+    qr_box.pack_start(qr_image, False, False, 0)
+    qr_box.pack_start(qr_caption, False, False, 0)
+    qr_box.set_visible(False)
+    content.pack_start(qr_box, False, False, 0)
+
+    def hide_qr():
+        qr_box.set_visible(False)
+
+    qr_close.connect("clicked", lambda button: hide_qr())
+
     status_label = Gtk.Label(xalign=0)
     status_label.set_no_show_all(True)  # shown by set_status; show_all must not override
     status_label.set_name("wifi-status")
@@ -624,6 +755,7 @@ def popup():
         if network["saved_uuid"] is not None:
             connect_saved(network)
         elif network["security"] not in ("", "--"):
+            hide_qr()
             guard["pending"] = network
             password_title.set_text(f"Password for {network['ssid']}")
             password_entry.set_text("")
@@ -648,6 +780,49 @@ def popup():
             return
         hide_password()
         connect_new(network, password=password)
+
+    def on_qr_clicked(network):
+        if guard["busy"]:
+            return
+        guard["busy"] = True
+        set_status(f"Preparing QR code for {network['ssid']}…")
+
+        def finish(ok, result):
+            guard["busy"] = False
+            if not ok:
+                set_status(f"Error: {result}")
+                return False
+            loader = GdkPixbuf.PixbufLoader()
+            loader.write(result)
+            loader.close()
+            qr_image.set_from_pixbuf(loader.get_pixbuf())
+            qr_title.set_text(network["ssid"])
+            qr_caption.set_text(
+                f"{security_label(network['security'])} · scan with another device"
+            )
+            qr_box.set_visible(True)
+            # qr_box has no_show_all set; show its children explicitly.
+            for child in qr_box.get_children():
+                child.show_all()
+            set_status("")
+            return False
+
+        def worker():
+            ok, password_or_error = saved_password(
+                network["saved_uuid"], network["security"]
+            )
+            if not ok:
+                GLib.idle_add(finish, False, password_or_error)
+                return
+            png = qr_png(
+                wifi_qr_payload(network["ssid"], network["security"], password_or_error)
+            )
+            if png is None:
+                GLib.idle_add(finish, False, "qrencode unavailable (pacman -S qrencode)")
+            else:
+                GLib.idle_add(finish, True, png)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     password_connect.connect("clicked", lambda button: submit_password())
     password_entry.connect("activate", lambda entry: submit_password())
@@ -728,6 +903,17 @@ def popup():
                 inner.pack_start(meta_label, False, False, 0)
                 button.add(inner)
                 row.pack_start(button, True, True, 0)
+                if network["saved_uuid"] is not None:
+                    qr_button = Gtk.Button(label="QR")
+                    qr_button.set_name("wifi-qr")
+                    qr_button.set_valign(Gtk.Align.CENTER)
+                    qr_button.set_tooltip_text(
+                        f"Show QR code for {network['ssid']}"
+                    )
+                    qr_button.connect(
+                        "clicked", lambda _b, n=network: on_qr_clicked(n)
+                    )
+                    row.pack_start(qr_button, False, False, 0)
                 if network["saved_uuid"] is not None and not network["in_use"]:
                     forget_button = nav_button("✕", f"Forget {network['ssid']}")
                     forget_button.get_style_context().add_class("forget")
@@ -846,6 +1032,13 @@ def popup():
         #wifi-scroll { background: transparent; border: none; }
         #wifi-scroll viewport { background: transparent; }
         #wifi-password-title { color: #ede3f5; font-size: 13px; font-weight: 700; }
+        #wifi-qr {
+            background: #241a30; color: #b4a3c4; border: 1px solid #493455;
+            border-radius: 8px; min-width: 28px; min-height: 28px; padding: 0 8px;
+            font-size: 12px; font-weight: 700;
+        }
+        #wifi-qr:hover { background: #362442; color: #ede3f5; }
+        #wifi-qr-title { color: #ede3f5; font-size: 13px; font-weight: 700; }
         #wifi-entry {
             background: #241a30; color: #ede3f5; border: 1px solid #493455;
             border-radius: 8px; padding: 6px 8px; font-size: 13px;
