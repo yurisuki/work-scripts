@@ -46,7 +46,7 @@ def error_message(error):
     if isinstance(error, HTTPError):
         detail = error.read(512).decode('utf-8', errors='replace').lower()
         if error.code == 404 or 'location not found' in detail or 'unknown location' in detail:
-            return 'wttr.in could not find this location. Try a more specific place name in weather.json.'
+            return 'wttr.in could not find this location. Try a more specific place name.'
         if error.code == 429:
             return 'wttr.in is temporarily limiting requests. Try again later.'
         return f'wttr.in is temporarily unavailable (HTTP {error.code}).'

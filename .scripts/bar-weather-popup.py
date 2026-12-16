@@ -132,6 +132,22 @@ def day_precip_mm(day):
     return total if seen else None
 
 
+def save_location(city, units):
+    """Persist the chosen city to ~/.config/waybar/weather.json."""
+    path = Path.home() / ".config/waybar/weather.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    data["location"] = city
+    data.setdefault("units", units)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
 def hour_label(raw_time):
     digits = str(raw_time).zfill(4)
     return f"{int(digits[:2]):02d}:00"
@@ -150,11 +166,23 @@ def popup():
         pass
 
     try:
-        units = read_settings().get("units", "m")
+        settings = read_settings()
+        units = settings.get("units", "m")
+        settings_location = settings.get("location", "")
     except Exception:
         units = "m"
+        settings_location = ""
     unit_suffix = "°F" if units == "u" else "°C"
-    location, icon, temp, description, stats, fetched = cached_current()
+    if settings_location:
+        location, icon, temp, description, stats, fetched = cached_current()
+    else:
+        # No city configured: ignore any stale cache and never query wttr.in
+        # with an empty location (it would answer with IP-based weather).
+        # The input box below lets the user set the city instead.
+        location, icon, temp, description, stats, fetched = (
+            "Weather", "☁", "—", "No city set", {}, 0,
+        )
+    fetch_state = {"generation": 0}
 
     window = Gtk.Window()
     window.set_name("violet-weather")
@@ -230,6 +258,32 @@ def popup():
     header.pack_start(title_label, True, True, 0)
     header.pack_start(close_button, False, False, 0)
     content.pack_start(header, False, False, 0)
+
+    location_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    location_box.set_no_show_all(True)  # shown only while no city is set
+    location_pin = label("\U000f034e", css_class="weather-stat-icon")
+    location_entry = Gtk.Entry()
+    location_entry.set_name("weather-entry")
+    location_entry.set_placeholder_text("Enter city (e.g. Prague)…")
+    location_set = Gtk.Button(label="Set")
+    location_set.set_name("weather-setloc")
+    location_box.pack_start(location_pin, False, False, 0)
+    location_box.pack_start(location_entry, True, True, 0)
+    location_box.pack_start(location_set, False, False, 0)
+    location_box.set_visible(False)
+    content.pack_start(location_box, False, False, 0)
+
+    def show_location_input():
+        location_box.set_visible(True)
+        # location_box has no_show_all set, so show its children explicitly.
+        for child in location_box.get_children():
+            child.show_all()
+        GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+        location_entry.grab_focus()
+
+    def hide_location_input():
+        location_box.set_visible(False)
+        GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.NONE)
 
     body_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=22)
     left_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -307,6 +361,35 @@ def popup():
 
     set_footer(fetched)
 
+    def submit_location():
+        city = location_entry.get_text().strip()
+        if not city:
+            set_footer(fetched, "Enter a city name first")
+            return
+        try:
+            save_location(city, units)
+        except OSError as error:
+            set_footer(fetched, f"Could not save the city: {error}")
+            return
+        title_label.set_text(f"\U000f034e  {city}")
+        hide_location_input()
+        fetch_state["generation"] += 1
+        generation = fetch_state["generation"]
+        set_footer(0, f"Loading {city}…")
+        threading.Thread(
+            target=fetch_in_background, args=(generation,), daemon=True
+        ).start()
+
+    def on_location_key(_widget, event):
+        if event.keyval == Gdk.KEY_Escape:
+            hide_location_input()
+            return True
+        return False
+
+    location_set.connect("clicked", lambda button: submit_location())
+    location_entry.connect("activate", lambda entry: submit_location())
+    location_entry.connect("key-press-event", on_location_key)
+
     css = Gtk.CssProvider()
     css.load_from_data(
         b"""
@@ -328,6 +411,18 @@ def popup():
         #weather-description { color: #d2c1f3; font-size: 13px; }
         .weather-section { color: #776387; font-size: 11px; font-weight: 700; margin-top: 4px; }
         .weather-stat-icon { color: #cf5aff; font-size: 15px; font-family: "Symbols Nerd Font"; }
+        #weather-entry {
+            background: #241a30; color: #ede3f5; border: 1px solid #493455;
+            border-radius: 8px; padding: 6px 8px; font-size: 13px;
+        }
+        #weather-entry:focus { border-color: #cf5aff; }
+        #weather-entry placeholder, #weather-entry > placeholder { color: #776387; }
+        #weather-setloc {
+            background: #241a30; color: #b4a3c4; border: 1px solid #493455;
+            border-radius: 8px; min-width: 28px; min-height: 28px; padding: 0 10px;
+            font-size: 12px; font-weight: 700;
+        }
+        #weather-setloc:hover { background: #362442; color: #ede3f5; }
         .weather-stat-key { color: #776387; font-size: 12px; }
         .weather-stat-value { color: #ede3f5; font-size: 12px; }
         .weather-row { color: #ede3f5; font-size: 13px; }
@@ -393,18 +488,32 @@ def popup():
             pass
         return False
 
-    def fetch_in_background():
+    def fetch_in_background(generation=0):
+        def fail(error):
+            if generation != fetch_state["generation"]:
+                return False
+            set_footer(fetched, error_message(error))
+            if generation > 0:
+                show_location_input()  # let them correct the city
+            return False
+
+        def apply_if_current(data):
+            if generation != fetch_state["generation"]:
+                return False
+            return apply_forecast(data)
+
         try:
             data = fetch_forecast(units)
         except Exception as error:
-            GLib.idle_add(
-                lambda _e=error: (set_footer(fetched, error_message(_e)), False)[1]
-            )
+            GLib.idle_add(fail, error)
             return
-        GLib.idle_add(apply_forecast, data)
+        GLib.idle_add(apply_if_current, data)
 
-    threading.Thread(target=fetch_in_background, daemon=True).start()
+    if settings_location:
+        threading.Thread(target=fetch_in_background, daemon=True).start()
     window.show_all()
+    if not settings_location:
+        show_location_input()
     Gtk.main()
     try:
         if PIDFILE.read_text().strip() == str(os.getpid()):
