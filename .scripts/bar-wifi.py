@@ -5,7 +5,9 @@ Invoked from the network module's on-click. Run without arguments it toggles:
 if the popup is already open it closes, otherwise it opens detached. Opens
 instantly from NetworkManager's cached scan, then rescans in a background
 thread (same pattern as the weather popup). Saved and open networks connect
-on click; a new secured network asks for its password inline.
+on click; a new secured network asks for its password inline. A separate
+section lists every saved connection (also out of range ones) with actions
+to connect, show its QR code, or remove it.
 """
 import os
 import re
@@ -222,12 +224,27 @@ def saved_connections():
             continue
         details = parse_kv(
             nmcli(
-                "-t", "-f", "connection.uuid,802-11-wireless.ssid",
+                "-t", "-f",
+                "connection.uuid,802-11-wireless.ssid,"
+                "802-11-wireless-security.key-mgmt,802-11-wireless-security.wep-key0",
                 "connection", "show", connection["UUID"],
             )
         )
         ssid = details.get("802-11-wireless.ssid") or connection["NAME"]
-        saved[ssid] = {"name": connection["NAME"], "uuid": connection["UUID"]}
+        key_mgmt = details.get("802-11-wireless-security.key-mgmt", "")
+        if key_mgmt == "wpa-psk":
+            security = "WPA2"
+        elif key_mgmt and key_mgmt != "none":
+            security = key_mgmt.upper()
+        elif details.get("802-11-wireless-security.wep-key0"):
+            security = "WEP"
+        else:
+            security = ""
+        saved[ssid] = {
+            "name": connection["NAME"],
+            "uuid": connection["UUID"],
+            "security": security,
+        }
     _SAVED_CACHE = (now, saved)
     return saved
 
@@ -370,6 +387,7 @@ def get_state():
         address = details.get("IP4.ADDRESS[1]", "").split("/")[0]
         return details, address
 
+    saved = saved_connections()
     wifi_details, wifi_ssid, wifi_connected = {}, "", False
     active = None
     networks = []
@@ -392,7 +410,6 @@ def get_state():
             if active is not None:
                 wifi_ssid = active["ssid"]
                 wifi_connected = True
-            saved = saved_connections()
             for network in networks:
                 entry = saved.get(network["ssid"])
                 if entry is not None:
@@ -404,6 +421,15 @@ def get_state():
     ethernet_ip4 = ""
     if ethernet is not None:
         _details, ethernet_ip4 = ip4_of(ethernet["DEVICE"])
+
+    # All saved Wi-Fi connections, also ones currently out of range; the
+    # saved section manages these (connect / QR / remove) independently of
+    # the scan list above.
+    saved_networks = [
+        {**entry, "ssid": ssid, "active": bool(wifi_connected and ssid == wifi_ssid)}
+        for ssid, entry in saved.items()
+    ]
+    saved_networks.sort(key=lambda e: (not e["active"], e["ssid"].casefold()))
 
     return {
         "radio_on": radio_on,
@@ -420,6 +446,7 @@ def get_state():
         "ethernet_connection": ethernet["CONNECTION"] if ethernet else "",
         "ethernet_ip4": ethernet_ip4,
         "networks": networks,
+        "saved_networks": saved_networks,
     }
 
 
@@ -582,6 +609,12 @@ def popup():
     scroll.add(network_list)
     content.pack_start(scroll, False, False, 0)
 
+    saved_title = section_title("SAVED NETWORKS")
+    content.pack_start(saved_title, False, False, 0)
+    saved_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    saved_box.set_no_show_all(True)  # visibility managed by rebuild_saved
+    content.pack_start(saved_box, False, False, 0)
+
     password_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     password_box.set_no_show_all(True)  # shown only for a new secured network
     password_title = Gtk.Label(xalign=0)
@@ -693,6 +726,7 @@ def popup():
         else:
             context.remove_class("active")
         rescan_button.set_sensitive(on and bool(new_state["wifi_device"]))
+        rebuild_saved(new_state)
 
     def hide_password():
         guard["pending"] = None
@@ -847,6 +881,95 @@ def popup():
             ),
         )
 
+    saved_signature = [None]
+
+    def rebuild_saved(new_state):
+        """All saved connections: connect on row click, QR glyph shows the
+        QR code, ✕ removes the connection. Rebuilt only on changes."""
+        entries = new_state["saved_networks"]
+        saved_title.set_visible(bool(entries))
+        saved_box.set_visible(bool(entries))
+        signature = tuple(
+            (e["ssid"], e["uuid"], e["security"], e["active"]) for e in entries
+        )
+        if saved_signature[0] == signature:
+            return
+        saved_signature[0] = signature
+        for child in saved_box.get_children():
+            saved_box.remove(child)
+        for entry in entries:
+            ssid = entry["ssid"]
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            button = Gtk.Button()
+            button.get_style_context().add_class("wifi-row")
+            if entry["active"]:
+                button.get_style_context().add_class("active")
+            button.set_tooltip_text(
+                "Connected" if entry["active"] else f"Connect to {ssid}"
+            )
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            icon_label = Gtk.Label(xalign=0.5)
+            icon_label.set_text(
+                signal_icon(new_state["signal"]) if entry["active"] else "󰖩"
+            )
+            icon_label.set_name("wifi-row-icon")
+            icon_label.set_size_request(28, -1)
+            name_label = Gtk.Label(xalign=0)
+            name_label.set_text(ssid)
+            name_label.set_name("wifi-row-name")
+            name_label.set_ellipsize(Pango.EllipsizeMode.END)
+            meta_label = Gtk.Label(xalign=1)
+            meta_label.set_text(
+                "Active" if entry["active"] else security_label(entry["security"])
+            )
+            meta_label.set_name("wifi-row-meta")
+            inner.pack_start(icon_label, False, False, 0)
+            inner.pack_start(name_label, True, True, 0)
+            inner.pack_start(meta_label, False, False, 0)
+            button.add(inner)
+
+            def on_connect_saved(_button, e=entry):
+                if e["active"] or guard["busy"]:
+                    return
+                run_background(
+                    f"Connecting to {e['ssid']}…",
+                    lambda: op_result(
+                        _run_nmcli("connection", "up", e["uuid"], timeout=30)
+                    ),
+                )
+
+            button.connect("clicked", on_connect_saved)
+            row.pack_start(button, True, True, 0)
+            if not entry["security"].upper().endswith("EAP"):
+                qr_button = Gtk.Button(label="󰐲")
+                qr_button.set_name("wifi-qr")
+                qr_button.set_valign(Gtk.Align.CENTER)
+                qr_button.set_tooltip_text(f"Show QR code for {ssid}")
+                qr_button.connect(
+                    "clicked",
+                    lambda _b, e=entry: on_qr_clicked(
+                        {
+                            "ssid": e["ssid"],
+                            "security": e["security"],
+                            "saved_uuid": e["uuid"],
+                        }
+                    ),
+                )
+                row.pack_start(qr_button, False, False, 0)
+            remove_button = nav_button("✕", f"Remove saved network {ssid}")
+            remove_button.get_style_context().add_class("forget")
+            remove_button.connect(
+                "clicked",
+                lambda _b, e=entry: on_forget(
+                    {"ssid": e["ssid"], "saved_uuid": e["uuid"]}
+                ),
+            )
+            row.pack_start(remove_button, False, False, 0)
+            saved_box.pack_start(row, False, False, 0)
+        # saved_box has no_show_all set, so show each row explicitly.
+        for child in saved_box.get_children():
+            child.show_all()
+
     def rebuild_networks(new_state):
         for child in network_list.get_children():
             network_list.remove(child)
@@ -903,24 +1026,6 @@ def popup():
                 inner.pack_start(meta_label, False, False, 0)
                 button.add(inner)
                 row.pack_start(button, True, True, 0)
-                if network["saved_uuid"] is not None:
-                    qr_button = Gtk.Button(label="󰐲")
-                    qr_button.set_name("wifi-qr")
-                    qr_button.set_valign(Gtk.Align.CENTER)
-                    qr_button.set_tooltip_text(
-                        f"Show QR code for {network['ssid']}"
-                    )
-                    qr_button.connect(
-                        "clicked", lambda _b, n=network: on_qr_clicked(n)
-                    )
-                    row.pack_start(qr_button, False, False, 0)
-                if network["saved_uuid"] is not None and not network["in_use"]:
-                    forget_button = nav_button("✕", f"Forget {network['ssid']}")
-                    forget_button.get_style_context().add_class("forget")
-                    forget_button.connect(
-                        "clicked", lambda _b, n=network: on_forget(n)
-                    )
-                    row.pack_start(forget_button, False, False, 0)
                 network_list.pack_start(row, False, False, 0)
             scroll.set_size_request(-1, min(312, max(36, len(networks) * 38)))
         network_list.show_all()
