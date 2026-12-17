@@ -77,15 +77,13 @@
     "icon-size": 18,
     "spacing": 10
   },
-  "network": {
-    "format-wifi": "{icon}",
-    "format-icons": ["󰤟", "󰤢", "󰤥", "󰤨"],
-    "format-ethernet": "󰈀",
-    "format-disconnected": "󰖪",
-    "tooltip-format": "{ifname} · {ipaddr}",
+  "custom/network": {
+    "exec": "python3 ~/.scripts/bar-network.py",
+    "return-type": "json",
+    "format": "{text}",
+    "interval": 2,
     "on-click": "python3 ~/.scripts/bar-wifi.py",
-    "on-click-right": "hyprctl eval 'open_network()'",
-    "max-length": 22
+    "on-click-right": "hyprctl eval 'open_network()'"
   },
   "custom/internet": {
     "exec": "~/.scripts/waybar-internet.sh",
@@ -317,7 +315,7 @@
     "modules": [
       "custom/capslock",
       "custom/recording",
-      "network",
+      "custom/network",
       "custom/internet",
       "pulseaudio",
       "custom/brightness",

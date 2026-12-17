@@ -196,6 +196,7 @@ def dedupe_networks(rows):
             "in_use": row["IN-USE"] == "*",
             "saved_name": None,
             "saved_uuid": None,
+            "saved_has_secret": True,
         }
         current = best.get(ssid)
         if current is None:
@@ -227,7 +228,8 @@ def saved_connections():
             nmcli(
                 "-t", "-f",
                 "connection.uuid,802-11-wireless.ssid,"
-                "802-11-wireless-security.key-mgmt,802-11-wireless-security.wep-key0",
+                "802-11-wireless-security.key-mgmt,802-11-wireless-security.wep-key0,"
+                "802-11-wireless-security.psk-flags,802-11-wireless-security.wep-key-flags",
                 "connection", "show", connection["UUID"],
             )
         )
@@ -241,10 +243,21 @@ def saved_connections():
             security = "WEP"
         else:
             security = ""
+        # Secret flags: 0 = stored in the profile, 1 = agent-owned (no
+        # password remembered), 2 = not required. Profiles without a stored
+        # secret need a password prompt like any unsaved network.
+        flags_key = (
+            "802-11-wireless-security.wep-key-flags"
+            if security == "WEP"
+            else "802-11-wireless-security.psk-flags"
+        )
+        flags = details.get(flags_key, "0").split()
+        has_secret = (not security) or not flags or flags[0] == "0"
         saved[ssid] = {
             "name": connection["NAME"],
             "uuid": connection["UUID"],
             "security": security,
+            "has_secret": has_secret,
         }
     _SAVED_CACHE = (now, saved)
     return saved
@@ -416,6 +429,7 @@ def get_state():
                 if entry is not None:
                     network["saved_name"] = entry["name"]
                     network["saved_uuid"] = entry["uuid"]
+                    network["saved_has_secret"] = entry.get("has_secret", True)
     else:
         wifi_ip4 = ""
 
@@ -464,7 +478,7 @@ def popup():
         pass
 
     state = get_state()
-    guard = {"busy": False, "pending": None}
+    guard = {"busy": False, "scanning": False, "pending": None}
 
     window = Gtk.Window()
     window.set_name("violet-wifi")
@@ -803,6 +817,33 @@ def popup():
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def run_scan():
+        """Background rescan; does not block clicking networks meanwhile."""
+        device = state["wifi_device"]
+        if guard["scanning"] or guard["busy"] or not device:
+            return
+        guard["scanning"] = True
+        set_status("Scanning…")
+
+        def worker():
+            ok, error = op_result(
+                _run_nmcli(
+                    "device", "wifi", "list", "--rescan", "yes",
+                    "ifname", device, timeout=20,
+                )
+            )
+            GLib.idle_add(finish, ok, error)
+
+        def finish(ok, error):
+            guard["scanning"] = False
+            if guard["busy"] or guard["pending"] is not None:
+                return False
+            refresh_now()
+            set_status("" if ok else f"Error: {error}")
+            return False
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def connect_saved(network):
         run_background(
             f"Connecting to {network['ssid']}…",
@@ -821,24 +862,56 @@ def popup():
             lambda: op_result(_run_nmcli(*args, timeout=30)),
         )
 
+    def connect_with_password(network, password):
+        """Connect with a password; update the stored profile if one exists.
+
+        Saved profiles without a stored secret (agent-owned) would otherwise
+        fail with "Secrets were required" instead of asking for the password.
+        """
+        uuid = network.get("saved_uuid")
+        if uuid is None:
+            connect_new(network, password=password)
+            return
+        field = (
+            "wifi-sec.wep-key0"
+            if network["security"].upper().startswith("WEP")
+            else "wifi-sec.psk"
+        )
+
+        def action():
+            proc = _run_nmcli(
+                "connection", "modify", uuid, field, password, timeout=10
+            )
+            if proc is None or proc.returncode != 0:
+                return op_result(proc)
+            return op_result(_run_nmcli("connection", "up", uuid, timeout=30))
+
+        run_background(f"Connecting to {network['ssid']}…", action)
+
+    def prompt_password(network):
+        hide_qr()
+        guard["pending"] = network
+        password_title.set_text(f"Password for {network['ssid']}")
+        password_entry.set_text("")
+        password_box.set_visible(True)
+        # password_box has no_show_all set; show_all on it would not
+        # recurse to the entry row, so show its children explicitly.
+        for child in password_box.get_children():
+            child.show_all()
+        set_status("")
+        GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+        password_entry.grab_focus()
+
     def on_network_clicked(network):
         if guard["busy"] or network["in_use"]:
             return
-        if network["saved_uuid"] is not None:
+        saved = network["saved_uuid"] is not None
+        if saved and network.get("saved_has_secret", True):
             connect_saved(network)
         elif network["security"] not in ("", "--"):
-            hide_qr()
-            guard["pending"] = network
-            password_title.set_text(f"Password for {network['ssid']}")
-            password_entry.set_text("")
-            password_box.set_visible(True)
-            # password_box has no_show_all set; show_all on it would not
-            # recurse to the entry row, so show its children explicitly.
-            for child in password_box.get_children():
-                child.show_all()
-            set_status("")
-            GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.EXCLUSIVE)
-            password_entry.grab_focus()
+            prompt_password(network)
+        elif saved:
+            connect_saved(network)
         else:
             connect_new(network)
 
@@ -851,7 +924,7 @@ def popup():
             set_status("Enter the Wi-Fi password.")
             return
         hide_password()
-        connect_new(network, password=password)
+        connect_with_password(network, password)
 
     def on_qr_clicked(network):
         if guard["busy"]:
@@ -968,6 +1041,15 @@ def popup():
 
             def on_connect_saved(_button, e=entry):
                 if e["active"] or guard["busy"]:
+                    return
+                if not e.get("has_secret", True) and e["security"]:
+                    prompt_password(
+                        {
+                            "ssid": e["ssid"],
+                            "security": e["security"],
+                            "saved_uuid": e["uuid"],
+                        }
+                    )
                     return
                 run_background(
                     f"Connecting to {e['ssid']}…",
@@ -1086,15 +1168,9 @@ def popup():
         )
 
     def on_rescan(_button):
-        device = state["wifi_device"]
-        if guard["busy"] or not device:
+        if guard["busy"]:
             return
-        run_background(
-            "Scanning…",
-            lambda: op_result(
-                _run_nmcli("device", "wifi", "list", "--rescan", "yes", "ifname", device, timeout=20)
-            ),
-        )
+        run_scan()
 
     def on_disconnect(_button):
         device = state["wifi_device"]
@@ -1200,15 +1276,10 @@ def popup():
     apply_state(state)  # after show_all so visibility choices (Disconnect) stick
     rebuild_networks(state)
     # Fresh scan in the background, like the weather popup's forecast fetch;
-    # run_background clears the status label when it completes.
+    # unlike connecting it stays non-blocking so a network can be picked
+    # while the scan is still running.
     if state["radio_on"] and state["wifi_device"]:
-        device = state["wifi_device"]
-        run_background(
-            "Scanning…",
-            lambda: op_result(
-                _run_nmcli("device", "wifi", "list", "--rescan", "yes", "ifname", device, timeout=20)
-            ),
-        )
+        run_scan()
     GLib.timeout_add(2000, poll)
     Gtk.main()
     try:
