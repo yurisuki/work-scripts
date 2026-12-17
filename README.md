@@ -170,11 +170,14 @@ Manfred Klein (100 % free, https://www.dafont.com/stencilia.font), stored as
 
 While locked, `lock-notification-summary.py` records incoming notifications
 (SwayNC only exposes a total count, so it watches `Notify` calls with
-dbus-monitor). On unlock it shows a summary popup with per-app counts, the
-latest examples and each notification's own icon, following the
-`notification-visibility` rules from the SwayNC config; the plain text copy
-also lands in the notification centre (the Lock Summary rule is muted).
-Nothing is shown when no visible notifications arrived during the lock.
+dbus-monitor). A live bottom-right lock screen label shows “While you were
+locked” with the count and the time of the latest notification once a visible
+notification arrives;
+it is completely hidden when none arrived. On unlock it shows a summary popup
+with per-app counts, the latest examples and each notification's own icon,
+following the `notification-visibility` rules from the SwayNC config; the plain
+text copy also lands in the notification centre (the Lock Summary rule is
+muted). Nothing is shown when no visible notifications arrived during the lock.
 
 ## Fingerprint login and lock
 

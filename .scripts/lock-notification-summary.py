@@ -3,6 +3,7 @@
 
 Usage:
   lock-notification-summary.py begin   # start recording notifications
+  lock-notification-summary.py live    # compact live summary for hyprlock
   lock-notification-summary.py end     # stop recording and show a summary
 
 Recording watches org.freedesktop.Notifications Notify calls on the session
@@ -772,6 +773,31 @@ def cmd_popup(data_path):
     return 0
 
 
+def cmd_live():
+    """Compact text for the bottom-right lock screen label.
+
+    Prints nothing until a visible notification arrives, so the label is
+    hidden completely when there is nothing to report.
+    """
+    try:
+        started = float(STARTFILE.read_text().strip())
+    except (OSError, ValueError):
+        started = None
+    visible = [entry for entry in load_entries(started) if visible_in_centre(entry)]
+    if not visible:
+        return 0
+    total = len(visible)
+    noun = "notification" if total == 1 else "notifications"
+    latest = max(float(entry.get("t", 0)) for entry in visible)
+    latest_time = time.strftime("%H:%M", time.localtime(latest)) if latest > 0 else ""
+    summary = f"{total} new {noun}"
+    if latest_time:
+        summary += f" · last {latest_time}"
+    print("While you were locked")
+    print(f"󰂚  {summary}")
+    return 0
+
+
 def cmd_end():
     stop_watcher()
     try:
@@ -820,7 +846,11 @@ def cmd_end():
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "popup":
         sys.exit(cmd_popup(sys.argv[2]))
-    if len(sys.argv) != 2 or sys.argv[1] not in ("begin", "watch", "end"):
+    if len(sys.argv) != 2 or sys.argv[1] not in ("begin", "watch", "live", "end"):
         print(__doc__, file=sys.stderr)
         sys.exit(2)
-    sys.exit({"begin": cmd_begin, "watch": cmd_watch, "end": cmd_end}[sys.argv[1]]())
+    sys.exit(
+        {"begin": cmd_begin, "watch": cmd_watch, "live": cmd_live, "end": cmd_end}[
+            sys.argv[1]
+        ]()
+    )
