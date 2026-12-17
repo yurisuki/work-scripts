@@ -484,16 +484,30 @@ with its age and an offline label.
 Super+T opens rtemplate with Violet Night styling, filename search and text previews.
 Enter copies the selected template with `$CLIPBOARD` taken from the system clipboard,
 Alt+Enter opens a second Rofi prompt to type that value manually, Shift+Enter copies
-it with `$CLIPBOARD` empty, Alt+E edits it in Neovim, Alt+O opens the folder in
-Superfile, and Escape cancels without changing the clipboard. Existing templates live in the
-folder configured in `~/.scripts/rtemplate.py`; subfolders are shown with relative
-paths so duplicate filenames remain distinct.
+it with `$CLIPBOARD` empty, Alt+M opens the terminal template manager (centered
+floating window via Hyprland rule), and Escape cancels without changing the
+clipboard. Existing templates live in the configured templates folder
+(default `~/Nextcloud/Work/My Folders/rtemplate list`); subfolders are shown with
+relative paths so duplicate filenames remain distinct.
 The picker expands `$DATE`, `$TIME`, `$DATETIME`, and `$CLIPBOARD`, plus their
 `${NAME}` forms. The clipboard is captured before the picker opens; the manual prompt
 only appears for templates containing `$CLIPBOARD`, and Esc there leaves it empty.
 Manually entered text is inserted verbatim. The copy notification names the source
 (system clipboard, typed text, or empty). Newlines and literal backslashes are
 preserved; template contents are never executed as code.
+
+For managing the template files there is a terminal UI: `~/.scripts/rtemplate-tui.sh`
+(also the `rtemplate manager` application and Alt+M in the Super+T picker). It lists
+templates with a syntax-variable preview and supports creating (`n`), editing (`e`/Enter),
+renaming (`r`), duplicating (`d`), deleting (`x`), copying the rendered result to the
+clipboard (`c`), refreshing (`F5`), and settings (`s`), where the templates folder can be
+changed (saved in `~/.config/rtemplate/settings.json`, used by both the picker and the
+manager; the default stays the Nextcloud templates folder). Paths are validated inside
+the templates folder, newline style is preserved when editing, and subfolders can be
+addressed with `/` in the name. The list supports Vim navigation: `j`/`k`, `g`/`G`
+(top/bottom), and `Ctrl+D`/`Ctrl+U` (page down/up).
+In the new/edit dialog, variables can be inserted at the cursor with buttons or with
+Alt+D `$DATE`, Alt+T `$TIME`, Alt+N `$DATETIME`, and Alt+C `$CLIPBOARD`.
 
 Screenshots: `Print` or `Super+S` copies a selected area without saving a file. `Super+Print`
 opens the selection in Swappy with its tool panel visible. Draw arrows, text or

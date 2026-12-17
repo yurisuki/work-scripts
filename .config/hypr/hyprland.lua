@@ -206,6 +206,15 @@ hl.window_rule({
 	center = true,
 })
 
+-- Template manager opens as a centered floating window.
+hl.window_rule({
+	name = "rtemplate-manager",
+	match = { class = "^rtemplate-manager$" },
+	float = true,
+	size = "1100 760",
+	center = true,
+})
+
 -- Compact weather panel below the right side of Waybar.
 hl.window_rule({
 	name = "weather-popup",

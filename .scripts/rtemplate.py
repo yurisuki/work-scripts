@@ -4,6 +4,7 @@
 from datetime import datetime
 import fcntl
 import html
+import json
 import os
 from pathlib import Path
 import re
@@ -13,6 +14,24 @@ VARIABLE = re.compile(
     r"\$\{(DATETIME|DATE|TIME|CLIPBOARD)\}|\$(DATETIME|DATE|TIME|CLIPBOARD)\b"
 )
 ICONS = Path.home() / ".local/share/device-notifications/icons"
+DEFAULT_TEMPLATES_DIR = Path.home() / "Nextcloud/Work/My Folders/rtemplate list"
+SETTINGS_FILE = (
+    Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    / "rtemplate"
+    / "settings.json"
+)
+
+
+def templates_directory():
+    """Configured templates folder, falling back to the default one."""
+    try:
+        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    directory = data.get("directory") if isinstance(data, dict) else None
+    if isinstance(directory, str) and directory.strip():
+        return Path(directory).expanduser()
+    return DEFAULT_TEMPLATES_DIR
 
 
 def render_template(content, clipboard, now=None):
@@ -110,7 +129,7 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        directory = Path.home() / "Nextcloud/Work/My Folders/rtemplate list"
+        directory = templates_directory()
         directory.mkdir(parents=True, exist_ok=True)
         templates = list_templates(directory)
         # Snapshot text before Rofi takes focus; binary clipboard data stays untouched.
@@ -125,7 +144,7 @@ def main():
             if clipboard.returncode == 0
             else ""
         )
-        hints = "Enter  Copy    ·    Alt+Enter  Edit $CLIPBOARD    ·    Shift+Enter  Empty    ·    Alt+E  Edit    ·    Alt+O  Folder    ·    Esc  Close"
+        hints = "Enter  Copy    ·    Alt+Enter  Edit $CLIPBOARD    ·    Shift+Enter  Empty    ·    Alt+M  Manager    ·    Esc  Close"
         mesg = (
             "No templates found — add a file to the templates folder\n" + hints
             if not templates
@@ -149,19 +168,17 @@ def main():
                 "0",
                 "-kb-cancel",
                 "Escape,Control+g",
-                "-kb-custom-1",
-                "Alt+o",
-                "-kb-custom-2",
-                "Alt+e",
                 # Rofi binds Shift+Return / Alt+Return to accept-alts (both exit as Enter).
                 "-kb-accept-alt",
                 "",
                 "-kb-accept-custom",
                 "",
-                "-kb-custom-3",
+                "-kb-custom-1",
                 "Shift+Return,Shift+KP_Enter",
-                "-kb-custom-4",
+                "-kb-custom-2",
                 "Alt+Return,Alt+KP_Enter",
+                "-kb-custom-3",
+                "Alt+m",
                 "-mesg",
                 mesg,
             ],
@@ -169,18 +186,18 @@ def main():
             stdout=subprocess.PIPE,
             check=False,
         )
-        if result.returncode not in (0, 10, 11, 12, 13):
+        if result.returncode not in (0, 10, 11, 12):
             return
-        if result.returncode == 10:
+        if result.returncode == 12:
             subprocess.Popen(
                 [
                     "kitty",
+                    "--class",
+                    "rtemplate-manager",
                     "--title",
-                    "superfile",
-                    "--directory",
-                    str(directory),
+                    "rtemplate manager",
                     "-e",
-                    "spf",
+                    str(Path.home() / ".scripts/rtemplate-tui.sh"),
                 ]
             )
             return
@@ -191,17 +208,12 @@ def main():
         if not 0 <= index < len(templates):
             return
         path = templates[index][0]
-        if result.returncode == 11:
-            subprocess.Popen(
-                ["kitty", "--title", "Template editor", "-e", "nvim", str(path)]
-            )
-            return
         content = read_template(path)
         # Enter uses the system clipboard, Alt+Enter asks manually, Shift+Enter is empty.
-        if result.returncode == 13 and "$CLIPBOARD" in content:
+        if result.returncode == 11 and "$CLIPBOARD" in content:
             clipboard = ask_clipboard_text()
             source = "via typed $CLIPBOARD" if clipboard else "with empty $CLIPBOARD"
-        elif result.returncode == 12:
+        elif result.returncode == 10:
             clipboard = ""
             source = "with empty $CLIPBOARD"
         else:
