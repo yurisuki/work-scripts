@@ -6,8 +6,19 @@ fail() {
     exit 1
 }
 
-# Clipboard commands act on the current image, or the first marked thumbnail.
+# Clipboard and drag commands act on the current image, or the first marked
+# thumbnail.
 case "$1" in
+    C-D|C-S-d|C-S-D)
+        shift
+        while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            file=$(realpath -- "$file") || continue
+            set -- "$@" "$file"
+        done
+        [ "$#" -gt 0 ] || exit 0
+        exec "$HOME/.scripts/superfile-drag.sh" "$@"
+        ;;
     C-c|C-S-c|C-C|C-S-C)
         IFS= read -r file || exit 0
         file=$(realpath -- "$file")

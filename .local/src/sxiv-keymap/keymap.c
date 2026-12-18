@@ -33,6 +33,8 @@ int XLookupString(XKeyEvent *event, char *buffer, int size,
         replacement = XK_W;
     else if (((modifiers == ControlMask || modifiers == (ControlMask | ShiftMask)) &&
               (*keysym == XK_c || *keysym == XK_C)) ||
+             (modifiers == (ControlMask | ShiftMask) &&
+              (*keysym == XK_d || *keysym == XK_D)) ||
              (modifiers == 0 && *keysym == XK_o) ||
              (modifiers == ShiftMask && *keysym == XK_Delete)) {
         /* Deliver Ctrl+x, then the original shortcut to the external handler. */

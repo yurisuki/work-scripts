@@ -48,6 +48,7 @@ In sxiv, the local shortcuts are:
 | `Ctrl+0` | Fit the image to the window |
 | `Ctrl+c` | Copy the image as PNG to the clipboard |
 | `Ctrl+Shift+c` | Copy the absolute image path |
+| `Ctrl+Shift+d` | Drag the image as a native file (same helper as Superfile/PDF) |
 | `o` | Open in GIMP |
 | `Shift+Delete` | Move to Trash |
 
