@@ -55,9 +55,7 @@ local function settings_window(class, command)
 		hl.exec_cmd(command)
 	end
 end
-open_network = settings_window("network-settings", "kitty --class network-settings -e nmtui")
 open_audio = settings_window("audio-settings", "kitty --class audio-settings -e wiremix")
-hl.bind("SUPER + W", open_network)
 
 open_bluetooth = settings_window("bluetooth-settings", "kitty --class bluetooth-settings -e bluetui")
 hl.bind("SUPER + B", open_bluetooth)

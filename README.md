@@ -283,8 +283,7 @@ Settings are in `~/.config/sioyek/prefs_user.config`; shortcuts are in
   from wttr.in, cached for 30 minutes; the location is sent to that service.
 - Network: click the Wi-Fi/Ethernet icon in the bar for a popup with the current
   connection, nearby networks, and connect/disconnect actions (new secured
-  networks ask for a password inline). Right-click opens nmtui instead;
-  Super+W also opens nmtui.
+  networks ask for a password inline). Right-click opens nmtui instead.
 - Bar: `~/.config/waybar/config.jsonc` and `style.css`. Press Super+Ctrl+R after changes.
   Waybar restarts automatically if it exits during the Hyprland session. Startup
   errors are saved to `~/.local/state/waybar/session.log` (or under `$XDG_STATE_HOME`).
@@ -307,7 +306,7 @@ Settings are in `~/.config/sioyek/prefs_user.config`; shortcuts are in
 | --------------------------------- | ------------------------------------ |
 | Super+Enter / Super+Shift+Enter (also numpad Enter) | Kitty / dropdown terminal |
 | Super+D / Super+R                 | Launcher / Superfile                 |
-| Super+Shift+W / Super+W           | Brave / nmtui                        |
+| Super+Shift+W                     | Brave                                |
 | Super+V / Super+N                 | Clipboard / notifications            |
 | Super+Shift+V                     | Clear clipboard history (confirmation) |
 | Super+Ctrl+F                      | Toggle work mode (DND + keep awake)   |
@@ -432,9 +431,13 @@ and `<leader>dq` fills the diagnostic location list.
 
 Emoji picker: `~/.scripts/rofi-emoji.py` (or `~/.scripts/hypr-menu.sh emoji`).
 Search English names or categories, press Enter to copy, then Ctrl+V to paste.
-Escape cancels without changing the clipboard. All Unicode Emoji 17.0 entries,
-including skin tones, flags and ZWJ sequences, are bundled for offline use in
-`.local/share/emoji/emoji-test.txt`; newer glyphs depend on your emoji font.
+Emojis that support skin tones open a second menu with Default, five tones and
+(for multi-person emojis) Mixed tones; Escape cancels without changing the
+clipboard. The 10 most recently used emojis are shown at the top under “Recent”,
+stored in `~/.local/state/rofi-emoji/recent.json` (or under `$XDG_STATE_HOME`).
+All Unicode Emoji 17.0 entries, including skin tones, flags and ZWJ sequences, are
+bundled for offline use in `.local/share/emoji/emoji-test.txt`; newer glyphs depend
+on your emoji font.
 Source: https://unicode.org/Public/17.0.0/emoji/emoji-test.txt (Unicode license
 included alongside the data). Dependencies: Python 3, rofi, wl-clipboard and
 noto-fonts-emoji, already included in the installer.
