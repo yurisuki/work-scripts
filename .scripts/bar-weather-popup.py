@@ -12,12 +12,13 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from weather_common import error_message, read_settings, weather_icon
+from weather_common import error_message, read_settings
 
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
 PIDFILE = RUNTIME / "violet-weather.pid"
@@ -25,9 +26,59 @@ VOLUME_PIDFILE = RUNTIME / "violet-volume.pid"
 WIFI_PIDFILE = RUNTIME / "violet-wifi.pid"
 CACHE = Path.home() / ".cache/waybar/weather.json"
 
-# Month abbreviations in the clock's cs_CZ locale (e.g. "pro" in "16 pro").
-MONTHS_SHORT = ["led", "úno", "bře", "dub", "kvě", "čer", "čvc", "srp", "zář", "říj", "lis", "pro"]
-WEEKDAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+WEEKDAYS_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+# Material Design weather glyphs from Nerd Fonts: monochrome, so they can be
+# tinted per condition with Pango markup.
+GLYPHS = {
+    "sun": "\U000f0599",      # weather-sunny
+    "partly": "\U000f0595",   # weather-partly-cloudy
+    "cloud": "\U000f0590",    # weather-cloudy
+    "fog": "\U000f0591",      # weather-fog
+    "thunder": "\U000f0593",  # weather-lightning
+    "rain": "\U000f0597",     # weather-rainy
+    "snow": "\U000f0598",     # weather-snowy
+}
+ACCENTS = {
+    "sun": "#ffd166",
+    "partly": "#e3c46a",
+    "cloud": "#b4a3c4",
+    "fog": "#b9a6d1",
+    "thunder": "#ffd166",
+    "rain": "#6fb3ff",
+    "snow": "#d6ecff",
+}
+EMOJI_CONDITION = {
+    "☀": "sun", "🌤": "partly", "🌫": "fog", "⛈": "thunder",
+    "❄": "snow", "🌧": "rain", "☁": "cloud",
+}
+
+
+def condition(code):
+    """Group wttr.in condition codes into the glyph/accent categories."""
+    code = str(code)
+    if code == "113":
+        return "sun"
+    if code == "116":
+        return "partly"
+    if code in {"143", "248", "260"}:
+        return "fog"
+    if code in {"200", "386", "389", "392", "395"}:
+        return "thunder"
+    if code in {"179", "182", "185", "227", "230", "281", "284", "311", "314",
+                "317", "320", "323", "326", "329", "332", "335", "338", "350",
+                "362", "365", "368", "371", "374", "377"}:
+        return "snow"
+    if code in {"176", "263", "266", "293", "296", "299", "302", "305", "308",
+                "353", "356", "359"}:
+        return "rain"
+    return "cloud"
+
+
+def glyph_markup(code):
+    kind = condition(code)
+    return f'<span foreground="{ACCENTS[kind]}">{GLYPHS[kind]}</span>'
 
 
 def _popup_pid(pidfile, marker):
@@ -108,15 +159,15 @@ def fetch_forecast(units):
         return json.load(response)
 
 
-# Nerd Font glyphs (Material Design) labelling each stat, so the rows read
-# at a glance. Verified present in JetBrainsMono Nerd Font.
-STAT_ICONS = {
-    "Feels like": "\U000f050f",  # md-thermometer
-    "Humidity": "\U000f058c",  # md-water
-    "Wind": "\U000f059d",  # md-weather-windy
-    "Precipitation": "\U000f0597",  # md-weather-rainy
-}
 PRECIP_ICON = "\U000f058c"  # md-water, used inline in hourly/day rows
+
+
+def precip_text(value):
+    """Hourly precipitation, hidden while it is zero to keep the strip calm."""
+    try:
+        return f"{value} mm" if float(value) > 0 else ""
+    except (TypeError, ValueError):
+        return f"{value} mm" if value not in (None, "") else ""
 
 
 def day_precip_mm(day):
@@ -130,6 +181,23 @@ def day_precip_mm(day):
         except (TypeError, ValueError):
             continue
     return total if seen else None
+
+
+def upcoming_hours(data, limit=7):
+    """(datetime, hourly entry) for the next hours, earliest first."""
+    now = datetime.now().replace(minute=0, second=0, microsecond=0)
+    entries = []
+    for day in data.get("weather", []):
+        date = day.get("date")
+        for entry in day.get("hourly") or []:
+            raw = str(entry.get("time", "0")).zfill(4)
+            try:
+                stamp = datetime.strptime(f"{date} {raw[:2]}:{raw[2:]}", "%Y-%m-%d %H:%M")
+            except (TypeError, ValueError):
+                continue
+            entries.append((stamp, entry))
+    entries.sort(key=lambda item: item[0])
+    return [item for item in entries if item[0] >= now][:limit]
 
 
 def save_location(city, units):
@@ -178,7 +246,6 @@ def popup():
     else:
         # No city configured: ignore any stale cache and never query wttr.in
         # with an empty location (it would answer with IP-based weather).
-        # The input box below lets the user set the city instead.
         location, icon, temp, description, stats, fetched = (
             "Weather", "☁", "—", "No city set", {}, 0,
         )
@@ -203,9 +270,9 @@ def popup():
         GtkLayerShell.set_anchor(window, edge, True)
     GtkLayerShell.set_exclusive_zone(window, -1)
 
-    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     content.set_name("weather-content")
-    content.set_size_request(640, -1)
+    content.set_size_request(680, -1)
     wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
     wrapper.set_halign(Gtk.Align.END)
     wrapper.set_valign(Gtk.Align.START)
@@ -216,9 +283,7 @@ def popup():
 
     def on_outside_click(_widget, event):
         allocation = content.get_allocation()
-        translated = content.translate_coordinates(
-            window, allocation.x, allocation.y
-        )
+        translated = content.translate_coordinates(window, allocation.x, allocation.y)
         if not translated:
             origin_x, origin_y = allocation.x, allocation.y
         elif len(translated) == 3:
@@ -246,16 +311,21 @@ def popup():
         return widget
 
     def section(text):
-        widget = label(text, css_class="weather-section")
-        return widget
+        return label(text, css_class="weather-section")
 
+    # ── Header: location, refresh, close ─────────────────────────────────
     header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     title_label = label(f"\U000f034e  {location}", "weather-location")  # md-map-marker
+    refresh_button = Gtk.Button(label="\U000f0450")  # md-refresh
+    refresh_button.set_name("weather-nav")
+    refresh_button.set_tooltip_text("Refresh now")
+    refresh_button.set_valign(Gtk.Align.CENTER)
     close_button = Gtk.Button(label="✕")
     close_button.set_name("weather-nav")
     close_button.set_valign(Gtk.Align.CENTER)
     close_button.connect("clicked", lambda button: Gtk.main_quit())
     header.pack_start(title_label, True, True, 0)
+    header.pack_start(refresh_button, False, False, 0)
     header.pack_start(close_button, False, False, 0)
     content.pack_start(header, False, False, 0)
 
@@ -285,68 +355,77 @@ def popup():
         location_box.set_visible(False)
         GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.NONE)
 
-    body_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=22)
-    left_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    left_box.set_size_request(235, -1)
-    right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-    right_box.set_size_request(335, -1)
+    # ── Hero: big tinted glyph, temperature, description ────────────────
+    hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+    hero_icon = label("", "weather-hero-icon")
+    hero_icon.set_valign(Gtk.Align.CENTER)
+    hero_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+    temp_label = label("", "weather-temp")
+    description_label = label("", "weather-description")
+    feels_label = label("", "weather-feels")
+    hero_text.pack_start(temp_label, False, False, 0)
+    hero_text.pack_start(description_label, False, False, 0)
+    hero_text.pack_start(feels_label, False, False, 0)
+    hero.pack_start(hero_icon, False, False, 0)
+    hero.pack_start(hero_text, True, True, 0)
+    content.pack_start(hero, False, False, 0)
 
-    current_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-    icon_label = label(icon, "weather-icon")
-    icon_label.set_valign(Gtk.Align.CENTER)
-    current_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-    temp_label = label(temp, "weather-temp")
-    description_label = label(description, "weather-description")
-    current_text.pack_start(temp_label, False, False, 0)
-    current_text.pack_start(description_label, False, False, 0)
-    current_row.pack_start(icon_label, False, False, 0)
-    current_row.pack_start(current_text, True, True, 0)
-    left_box.pack_start(current_row, False, False, 0)
+    # ── Chips: humidity, wind, precipitation ────────────────────────────
+    chips = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    chip_values = {}
+    for key, glyph in (
+        ("Humidity", "\U000f058c"),      # md-water
+        ("Wind", "\U000f059d"),          # md-weather-windy
+        ("Precipitation", "\U000f0597"), # md-weather-rainy
+    ):
+        chip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        chip.get_style_context().add_class("weather-chip")
+        chip.set_tooltip_text(key)
+        chip_icon = label(glyph, css_class="weather-chip-icon")
+        chip_value = label("—", css_class="weather-chip-value", wrap=False)
+        chip.pack_start(chip_icon, False, False, 0)
+        chip.pack_start(chip_value, False, False, 0)
+        chips.pack_start(chip, False, False, 0)
+        chip_values[key] = chip_value
+    content.pack_start(chips, False, False, 0)
 
-    stats_grid = Gtk.Grid()
-    stats_grid.set_column_spacing(10)
-    stats_grid.set_row_spacing(2)
-    stat_labels = {}
-    for row, key in enumerate(("Feels like", "Humidity", "Wind", "Precipitation")):
-        icon_label = label(STAT_ICONS[key], css_class="weather-stat-icon")
-        icon_label.set_size_request(20, -1)
-        icon_label.set_halign(Gtk.Align.CENTER)
-        key_label = label(key, css_class="weather-stat-key")
-        value_label = label(stats.get(key, "—"), css_class="weather-stat-value")
-        stats_grid.attach(icon_label, 0, row, 1, 1)
-        stats_grid.attach(key_label, 1, row, 1, 1)
-        stats_grid.attach(value_label, 2, row, 1, 1)
-        stat_labels[key] = value_label
-    left_box.pack_start(stats_grid, False, False, 0)
-    body_box.pack_start(left_box, False, False, 0)
+    # ── Hourly strip ────────────────────────────────────────────────────
+    content.pack_start(section("NEXT HOURS"), False, False, 0)
+    hours_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    hours_box.set_homogeneous(True)
+    hour_widgets = []
+    for _index in range(8):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        box.get_style_context().add_class("weather-hour")
+        hour_time = label("", css_class="weather-hour-time", wrap=False)
+        hour_icon = label("", css_class="weather-hour-icon")
+        hour_temp = label("", css_class="weather-hour-temp", wrap=False)
+        hour_precip = label("", css_class="weather-hour-precip", wrap=False)
+        for widget in (hour_time, hour_icon, hour_temp, hour_precip):
+            widget.set_halign(Gtk.Align.CENTER)
+            box.pack_start(widget, False, False, 0)
+        hours_box.pack_start(box, False, False, 0)
+        hour_widgets.append((box, hour_time, hour_icon, hour_temp, hour_precip))
+    content.pack_start(hours_box, False, False, 0)
 
-    right_box.pack_start(section("TODAY"), False, False, 0)
-    hourly_grid = Gtk.Grid()
-    hourly_grid.set_column_spacing(14)
-    hourly_grid.set_row_spacing(8)
-    hourly_labels = []
-    for index in range(8):
-        row_label = label("", css_class="weather-row", wrap=False)
-        row_label.set_size_request(78, -1)
-        row_label.set_visible(False)
-        hourly_labels.append(row_label)
-        hourly_grid.attach(row_label, index % 4, index // 4, 1, 1)
-    right_box.pack_start(hourly_grid, False, False, 0)
-    body_box.pack_start(right_box, True, True, 0)
-    content.pack_start(body_box, False, False, 0)
-
-    content.pack_start(section("NEXT DAYS"), False, False, 0)
-    days_grid = Gtk.Grid()
-    days_grid.set_column_spacing(24)
-    days_grid.set_row_spacing(4)
-    day_labels = []
-    for index in range(3):
-        row_label = label("", css_class="weather-row", wrap=False)
-        row_label.set_size_request(265, -1)
-        row_label.set_visible(False)
-        day_labels.append(row_label)
-        days_grid.attach(row_label, index % 2, index // 2, 1, 1)
-    content.pack_start(days_grid, False, False, 0)
+    # ── Next days ───────────────────────────────────────────────────────
+    content.pack_start(section("FORECAST"), False, False, 0)
+    day_widgets = []
+    for _index in range(3):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        row.get_style_context().add_class("weather-day")
+        day_date = label("", css_class="weather-day-date", wrap=False)
+        day_date.set_size_request(110, -1)
+        day_icon = label("", css_class="weather-day-icon")
+        day_icon.set_size_request(32, -1)
+        day_temp = label("", css_class="weather-day-temp", wrap=False)
+        day_precip = label("", css_class="weather-day-precip", wrap=False)
+        row.pack_start(day_date, False, False, 0)
+        row.pack_start(day_icon, False, False, 0)
+        row.pack_start(day_temp, True, True, 0)
+        row.pack_start(day_precip, False, False, 0)
+        content.pack_start(row, False, False, 0)
+        day_widgets.append((day_date, day_icon, day_temp, day_precip))
 
     footer_label = label("", "weather-footer")
     content.pack_start(footer_label, False, False, 0)
@@ -361,6 +440,26 @@ def popup():
 
     set_footer(fetched)
 
+    def paint_current(cond, temp_text, description_text, feels_text, humidity, wind, precip):
+        hero_icon.set_markup(f'<span foreground="{ACCENTS[cond]}">{GLYPHS[cond]}</span>')
+        temp_label.set_text(temp_text)
+        description_label.set_text(description_text)
+        feels_label.set_text(f"Feels like {feels_text}")
+        chip_values["Humidity"].set_text(humidity)
+        chip_values["Wind"].set_text(wind)
+        chip_values["Precipitation"].set_text(precip)
+
+    cond = EMOJI_CONDITION.get(icon, "cloud")
+    paint_current(
+        cond,
+        temp,
+        description,
+        stats.get("Feels like", "—"),
+        stats.get("Humidity", "—"),
+        stats.get("Wind", "—"),
+        stats.get("Precipitation", "—"),
+    )
+
     def submit_location():
         city = location_entry.get_text().strip()
         if not city:
@@ -373,65 +472,13 @@ def popup():
             return
         title_label.set_text(f"\U000f034e  {city}")
         hide_location_input()
-        fetch_state["generation"] += 1
-        generation = fetch_state["generation"]
-        set_footer(0, f"Loading {city}…")
-        threading.Thread(
-            target=fetch_in_background, args=(generation,), daemon=True
-        ).start()
+        refresh()
 
     def on_location_key(_widget, event):
         if event.keyval == Gdk.KEY_Escape:
             hide_location_input()
             return True
         return False
-
-    location_set.connect("clicked", lambda button: submit_location())
-    location_entry.connect("activate", lambda entry: submit_location())
-    location_entry.connect("key-press-event", on_location_key)
-
-    css = Gtk.CssProvider()
-    css.load_from_data(
-        b"""
-        #violet-weather { background: transparent; font-family: Inter, "JetBrainsMono Nerd Font"; }
-        #weather-content {
-            background: rgb(36, 26, 48);
-            border: 1px solid #493455;
-            border-radius: 14px;
-            padding: 16px 18px;
-        }
-        #weather-location { color: #ede3f5; font-size: 16px; font-weight: 700; }
-        #weather-nav {
-            background: #241a30; color: #b4a3c4; border: 1px solid #493455;
-            border-radius: 8px; min-width: 28px; min-height: 28px; padding: 0;
-        }
-        #weather-nav:hover { background: #362442; color: #ede3f5; }
-        #weather-icon { font-size: 36px; }
-        #weather-temp { color: #ede3f5; font-size: 28px; font-weight: 700; }
-        #weather-description { color: #d2c1f3; font-size: 13px; }
-        .weather-section { color: #776387; font-size: 11px; font-weight: 700; margin-top: 4px; }
-        .weather-stat-icon { color: #cf5aff; font-size: 15px; font-family: "Symbols Nerd Font"; }
-        #weather-entry {
-            background: #241a30; color: #ede3f5; border: 1px solid #493455;
-            border-radius: 8px; padding: 6px 8px; font-size: 13px;
-        }
-        #weather-entry:focus { border-color: #cf5aff; }
-        #weather-entry placeholder, #weather-entry > placeholder { color: #776387; }
-        #weather-setloc {
-            background: #241a30; color: #b4a3c4; border: 1px solid #493455;
-            border-radius: 8px; min-width: 28px; min-height: 28px; padding: 0 10px;
-            font-size: 12px; font-weight: 700;
-        }
-        #weather-setloc:hover { background: #362442; color: #ede3f5; }
-        .weather-stat-key { color: #776387; font-size: 12px; }
-        .weather-stat-value { color: #ede3f5; font-size: 12px; }
-        .weather-row { color: #ede3f5; font-size: 13px; }
-        #weather-footer { color: #776387; font-size: 11px; margin-top: 4px; }
-        """
-    )
-    Gtk.StyleContext.add_provider_for_screen(
-        Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-    )
 
     def temp_of(entry, current=False):
         # wttr.in j1 uses temp_C/temp_F for the current block but
@@ -447,42 +494,55 @@ def popup():
     def apply_forecast(data):
         try:
             current = data["current_condition"][0]
-            icon_label.set_text(weather_icon(current.get("weatherCode")))
-            temp_label.set_text(f"{temp_of(current, current=True)}{unit_suffix}")
-            description_label.set_text(current["weatherDesc"][0]["value"])
-            stat_labels["Feels like"].set_text(
-                f"{current.get('FeelsLikeF' if units == 'u' else 'FeelsLikeC', '—')}{unit_suffix}"
-            )
-            stat_labels["Humidity"].set_text(f"{current.get('humidity', '—')}%")
-            stat_labels["Wind"].set_text(
+            cond = condition(current.get("weatherCode"))
+            paint_current(
+                cond,
+                f"{temp_of(current, current=True)}{unit_suffix}",
+                current["weatherDesc"][0]["value"],
+                f"{current.get('FeelsLikeF' if units == 'u' else 'FeelsLikeC', '—')}{unit_suffix}",
+                f"{current.get('humidity', '—')} %",
                 f"{current.get('windspeedMiles' if units == 'u' else 'windspeedKmph', '—')} "
-                f"{'mph' if units == 'u' else 'km/h'} {current.get('winddir16Point', '')}".strip()
+                f"{'mph' if units == 'u' else 'km/h'} {current.get('winddir16Point', '')}".strip(),
+                f"{current.get('precipMM', '—')} mm",
             )
-            stat_labels["Precipitation"].set_text(f"{current.get('precipMM', '—')} mm")
 
-            days = data.get("weather", [])
-            if days:
-                for label_widget, entry in zip(hourly_labels, days[0].get("hourly", [])):
-                    label_widget.set_text(
-                        f"{hour_label(entry.get('time', '0'))}\n"
-                        f"{weather_icon(entry.get('weatherCode'))} "
-                        f"{temp_of(entry)}{unit_suffix} · "
-                        f"{PRECIP_ICON}{entry.get('precipMM', '—')} mm"
-                    )
-                    label_widget.set_visible(True)
-            for label_widget, day in zip(day_labels, days[1:]):
+            # First card is "now", the rest are the upcoming hours.
+            box, hour_time, hour_icon, hour_temp, hour_precip = hour_widgets[0]
+            hour_time.set_text("now")
+            hour_icon.set_markup(f'<span foreground="{ACCENTS[cond]}">{GLYPHS[cond]}</span>')
+            hour_temp.set_text(f"{temp_of(current, current=True)}{unit_suffix}")
+            hour_precip.set_text(precip_text(current.get("precipMM")))
+            box.get_style_context().add_class("weather-hour-now")
+
+            hours = upcoming_hours(data, limit=len(hour_widgets) - 1)
+            for (box, hour_time, hour_icon, hour_temp, hour_precip), (stamp, entry) in zip(
+                hour_widgets[1:], hours
+            ):
+                box.show_all()
+                hour_time.set_text(hour_label(entry.get("time", "0")))
+                hour_icon.set_markup(glyph_markup(entry.get("weatherCode")))
+                hour_temp.set_text(f"{temp_of(entry)}{unit_suffix}")
+                hour_precip.set_text(precip_text(entry.get("precipMM")))
+            for widgets in hour_widgets[1 + len(hours):]:
+                widgets[0].hide()
+
+            for (day_date, day_icon, day_temp, day_precip), day in zip(
+                day_widgets, data.get("weather", [])
+            ):
                 stamp = time.strptime(day.get("date", ""), "%Y-%m-%d")
-                weekday = WEEKDAYS_EN[stamp.tm_wday]
+                weekday = WEEKDAYS_SHORT[stamp.tm_wday]
+                code = ((day.get("hourly") or [{}])[0]).get("weatherCode")
                 precip_total = day_precip_mm(day)
-                precip_text = f"{precip_total:.1f}" if precip_total is not None else "—"
-                label_widget.set_text(
-                    f"{weekday} {stamp.tm_mday}. {MONTHS_SHORT[stamp.tm_mon - 1]}  "
-                    f"{weather_icon((day.get('hourly') or [{}])[0].get('weatherCode'))}  "
+                day_date.set_text(f"{weekday} {stamp.tm_mday}. {MONTHS_SHORT[stamp.tm_mon - 1]}")
+                day_icon.set_markup(glyph_markup(code))
+                day_temp.set_text(
                     f"{day.get('mintempC' if units == 'm' else 'mintempF', '—')}°–"
                     f"{day.get('maxtempC' if units == 'm' else 'maxtempF', '—')}°{unit_suffix[-1]}"
-                    f"  {PRECIP_ICON}{precip_text}mm"
                 )
-                label_widget.set_visible(True)
+                day_precip.set_text(
+                    f"{PRECIP_ICON} {precip_total:.1f} mm"
+                    if precip_total else ""
+                )
             set_footer(time.time())
         except (KeyError, IndexError, TypeError, ValueError):
             pass
@@ -493,8 +553,8 @@ def popup():
             if generation != fetch_state["generation"]:
                 return False
             set_footer(fetched, error_message(error))
-            if generation > 0:
-                show_location_input()  # let them correct the city
+            if not settings_location:
+                show_location_input()
             return False
 
         def apply_if_current(data):
@@ -508,6 +568,75 @@ def popup():
             GLib.idle_add(fail, error)
             return
         GLib.idle_add(apply_if_current, data)
+
+    def refresh():
+        fetch_state["generation"] += 1
+        generation = fetch_state["generation"]
+        set_footer(0, "loading…")
+        threading.Thread(
+            target=fetch_in_background, args=(generation,), daemon=True
+        ).start()
+
+    refresh_button.connect("clicked", lambda button: refresh())
+    location_set.connect("clicked", lambda button: submit_location())
+    location_entry.connect("activate", lambda entry: submit_location())
+    location_entry.connect("key-press-event", on_location_key)
+
+    css = Gtk.CssProvider()
+    css.load_from_data(
+        b"""
+        #violet-weather { background: transparent; font-family: Inter, "JetBrainsMono Nerd Font"; }
+        #weather-content {
+            background-image: linear-gradient(160deg, #2b1e3c, #191021);
+            border: 1px solid #493455;
+            border-radius: 16px;
+            padding: 18px 20px;
+        }
+        #weather-location { color: #ede3f5; font-size: 16px; font-weight: 700; }
+        #weather-nav {
+            background: #241a30; color: #b4a3c4; border: 1px solid #493455;
+            border-radius: 9px; min-width: 30px; min-height: 30px; padding: 0;
+        }
+        #weather-nav:hover { background: #362442; color: #ede3f5; }
+        #weather-hero-icon { font-size: 52px; }
+        #weather-temp { color: #ffffff; font-size: 40px; font-weight: 800; }
+        #weather-description { color: #d2c1f3; font-size: 14px; }
+        #weather-feels { color: #a48bb8; font-size: 12px; }
+        .weather-chip { background: #332241; border-radius: 999px; padding: 5px 12px; }
+        .weather-chip-icon { color: #cf5aff; font-size: 14px; }
+        .weather-chip-value { color: #ede3f5; font-size: 12px; font-weight: 600; }
+        .weather-section { color: #9c86b3; font-size: 11px; font-weight: 700; margin-top: 6px; }
+        .weather-hour { background: #2d2039; border-radius: 10px; padding: 8px 4px; border: 1px solid transparent; }
+        .weather-hour-now { background: #3a2850; border-color: #cf5aff; }
+        .weather-hour-time { color: #b4a3c4; font-size: 11px; }
+        .weather-hour-now .weather-hour-time { color: #cf5aff; font-weight: 700; }
+        .weather-hour-icon { font-size: 18px; }
+        .weather-hour-temp { color: #ede3f5; font-size: 13px; font-weight: 700; }
+        .weather-hour-precip { color: #6fb3ff; font-size: 10px; }
+        .weather-day { background: #2a1d37; border-radius: 10px; padding: 8px 12px; }
+        .weather-day-date { color: #d2c1f3; font-size: 13px; font-weight: 600; }
+        .weather-day-icon { font-size: 24px; }
+        .weather-day-temp { color: #ede3f5; font-size: 13px; }
+        .weather-day-precip { color: #6fb3ff; font-size: 12px; }
+        .weather-stat-icon { color: #cf5aff; font-size: 15px; font-family: "Symbols Nerd Font"; }
+        #weather-entry {
+            background: #241a30; color: #ede3f5; border: 1px solid #493455;
+            border-radius: 8px; padding: 6px 8px; font-size: 13px;
+        }
+        #weather-entry:focus { border-color: #cf5aff; }
+        #weather-entry placeholder, #weather-entry > placeholder { color: #776387; }
+        #weather-setloc {
+            background: #241a30; color: #b4a3c4; border: 1px solid #493455;
+            border-radius: 8px; min-width: 28px; min-height: 28px; padding: 0 10px;
+            font-size: 12px; font-weight: 700;
+        }
+        #weather-setloc:hover { background: #362442; color: #ede3f5; }
+        #weather-footer { color: #776387; font-size: 11px; margin-top: 2px; }
+        """
+    )
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
 
     if settings_location:
         threading.Thread(target=fetch_in_background, daemon=True).start()
