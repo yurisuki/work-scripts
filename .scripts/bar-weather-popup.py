@@ -310,6 +310,13 @@ def popup():
             widget.get_style_context().add_class(css_class)
         return widget
 
+    def set_precip(widget, text):
+        widget.set_text(text)
+        if text:
+            widget.show()
+        else:
+            widget.hide()
+
     def section(text):
         return label(text, css_class="weather-section")
 
@@ -401,12 +408,14 @@ def popup():
         hour_icon = label("", css_class="weather-hour-icon")
         hour_temp = label("", css_class="weather-hour-temp", wrap=False)
         hour_precip = label("", css_class="weather-hour-precip", wrap=False)
+        hour_precip.set_no_show_all(True)
+        hour_precip.hide()
         for widget in (hour_time, hour_icon, hour_temp, hour_precip):
             widget.set_halign(Gtk.Align.CENTER)
             box.pack_start(widget, False, False, 0)
-        hours_box.pack_start(box, False, False, 0)
+        hours_box.pack_start(box, True, True, 0)
         hour_widgets.append((box, hour_time, hour_icon, hour_temp, hour_precip))
-    content.pack_start(hours_box, False, False, 0)
+    content.pack_start(hours_box, True, True, 0)
 
     # ── Next days ───────────────────────────────────────────────────────
     content.pack_start(section("FORECAST"), False, False, 0)
@@ -511,7 +520,7 @@ def popup():
             hour_time.set_text("now")
             hour_icon.set_markup(f'<span foreground="{ACCENTS[cond]}">{GLYPHS[cond]}</span>')
             hour_temp.set_text(f"{temp_of(current, current=True)}{unit_suffix}")
-            hour_precip.set_text(precip_text(current.get("precipMM")))
+            set_precip(hour_precip, precip_text(current.get("precipMM")))
             box.get_style_context().add_class("weather-hour-now")
 
             hours = upcoming_hours(data, limit=len(hour_widgets) - 1)
@@ -522,7 +531,7 @@ def popup():
                 hour_time.set_text(hour_label(entry.get("time", "0")))
                 hour_icon.set_markup(glyph_markup(entry.get("weatherCode")))
                 hour_temp.set_text(f"{temp_of(entry)}{unit_suffix}")
-                hour_precip.set_text(precip_text(entry.get("precipMM")))
+                set_precip(hour_precip, precip_text(entry.get("precipMM")))
             for widgets in hour_widgets[1 + len(hours):]:
                 widgets[0].hide()
 
@@ -606,13 +615,13 @@ def popup():
         .weather-chip-icon { color: #cf5aff; font-size: 14px; }
         .weather-chip-value { color: #ede3f5; font-size: 12px; font-weight: 600; }
         .weather-section { color: #9c86b3; font-size: 11px; font-weight: 700; margin-top: 6px; }
-        .weather-hour { background: #2d2039; border-radius: 10px; padding: 8px 4px; border: 1px solid transparent; }
+        .weather-hour { background: #2d2039; border-radius: 10px; padding: 10px 4px; border: 1px solid transparent; }
         .weather-hour-now { background: #3a2850; border-color: #cf5aff; }
-        .weather-hour-time { color: #b4a3c4; font-size: 11px; }
+        .weather-hour-time { color: #b4a3c4; font-size: 12px; }
         .weather-hour-now .weather-hour-time { color: #cf5aff; font-weight: 700; }
-        .weather-hour-icon { font-size: 18px; }
-        .weather-hour-temp { color: #ede3f5; font-size: 13px; font-weight: 700; }
-        .weather-hour-precip { color: #6fb3ff; font-size: 10px; }
+        .weather-hour-icon { font-size: 24px; }
+        .weather-hour-temp { color: #ede3f5; font-size: 15px; font-weight: 700; }
+        .weather-hour-precip { color: #6fb3ff; font-size: 11px; }
         .weather-day { background: #2a1d37; border-radius: 10px; padding: 8px 12px; }
         .weather-day-date { color: #d2c1f3; font-size: 13px; font-weight: 600; }
         .weather-day-icon { font-size: 24px; }
