@@ -27,12 +27,18 @@ STREAMS = {
         "prefix": "Sink Input",
         "volume": "set-sink-input-volume",
         "mute": "set-sink-input-mute",
+        "device": "Sink",
+        "move": "move-sink-input",
+        "devices": "sinks",
     },
     "source-output": {
         "list": "source-outputs",
         "prefix": "Source Output",
         "volume": "set-source-output-volume",
         "mute": "set-source-output-mute",
+        "device": "Source",
+        "move": "move-source-output",
+        "devices": "sources",
     },
 }
 
@@ -177,6 +183,16 @@ def list_devices(kind):
     return devices
 
 
+def device_names_by_index(table):
+    """{index: name} for sinks/sources, e.g. 74 -> alsa_output...."""
+    names = {}
+    for line in pactl("list", "short", table).splitlines():
+        fields = line.split("\t")
+        if len(fields) >= 2 and fields[0].strip().isdigit():
+            names[int(fields[0])] = fields[1].strip()
+    return names
+
+
 def _property_value(raw):
     value = raw.strip()
     if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
@@ -221,6 +237,7 @@ def list_streams(kind):
                     "pid": int(process_id) if process_id.isdigit() else 0,
                     "volume": current.get("volume", 0),
                     "muted": current.get("muted", False),
+                    "device_index": current.get("device_index"),
                 }
             )
         current = None
@@ -245,6 +262,10 @@ def list_streams(kind):
             if " = " in stripped:
                 key, value = stripped.split(" = ", 1)
                 current["properties"][key.strip()] = _property_value(value)
+            continue
+        if stripped.startswith(spec["device"] + ":"):
+            value = stripped.split(":", 1)[1].strip()
+            current["device_index"] = int(value) if value.isdigit() else None
             continue
         if stripped.startswith("Mute:"):
             current["muted"] = stripped.split(":", 1)[1].strip() == "yes"
@@ -435,6 +456,21 @@ def get_state():
     apps = attach_now_playing(
         list_streams("sink-input") + list_streams("source-output")
     )
+    sink_names = device_names_by_index("sinks")
+    source_names = device_names_by_index("sources")
+    for app in apps:
+        playback = app["kind"] == "sink-input"
+        devices = sinks if playback else sources
+        names = sink_names if playback else source_names
+        app["device_name"] = names.get(app.get("device_index") or -1, "")
+        app["device_description"] = next(
+            (
+                desc
+                for name, desc, _port, _ports in devices
+                if name == app["device_name"]
+            ),
+            app["device_name"],
+        )
     return {
         "sink": sink_name,
         "source": source_name,
@@ -834,6 +870,81 @@ def popup():
         spec = STREAMS[app["kind"]]
         stream_id = str(app["id"])
 
+        device_button = Gtk.MenuButton()
+        device_button.set_name("volume-app-device")
+        device_button.set_halign(Gtk.Align.START)
+        device_button.set_margin_start(32)
+        device_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        device_icon_label = Gtk.Label(xalign=0.5)
+        device_icon_label.set_name("volume-app-device-icon")
+        device_name_label = Gtk.Label(xalign=0)
+        device_name_label.set_name("volume-app-device-name")
+        device_name_label.set_ellipsize(Pango.EllipsizeMode.END)
+        device_name_label.set_max_width_chars(24)
+        device_chevron = Gtk.Label()
+        device_chevron.set_text("󰅀")
+        device_chevron.set_name("volume-app-device-chevron")
+        device_box.pack_start(device_icon_label, False, False, 0)
+        device_box.pack_start(device_name_label, True, True, 0)
+        device_box.pack_start(device_chevron, False, False, 0)
+        device_button.add(device_box)
+        device_popover = Gtk.Popover()
+        device_popover.set_position(Gtk.PositionType.BOTTOM)
+        device_popover.get_style_context().add_class("volume-popover")
+        device_menu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        device_menu.set_name("volume-menu")
+        device_popover.add(device_menu)
+        device_button.set_popover(device_popover)
+        row.pack_start(device_button, False, False, 0)
+
+        def fill_device_menu(*_args):
+            for child in device_menu.get_children():
+                device_menu.remove(child)
+            stream_kind = "sink" if app["kind"] == "sink-input" else "source"
+            current_name = ""
+            for item in state["apps"]:
+                if item["key"] == app["key"]:
+                    current_name = item.get("device_name") or ""
+                    break
+            heading = Gtk.Label(xalign=0)
+            heading.set_text("OUTPUT DEVICES" if stream_kind == "sink" else "INPUT DEVICES")
+            heading.set_name("volume-menu-heading")
+            device_menu.pack_start(heading, False, False, 0)
+            for dev_name, description, active_port, _ports in state[f"{stream_kind}s"]:
+                is_current = dev_name == current_name
+                button = Gtk.Button()
+                button.set_name("volume-menu-row")
+                if is_current:
+                    button.get_style_context().add_class("active")
+                inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                icon_label = Gtk.Label(xalign=0.5)
+                icon_label.set_text(device_icon(stream_kind, dev_name, description, active_port))
+                icon_label.set_name("volume-menu-icon")
+                icon_label.set_size_request(22, -1)
+                name_label = Gtk.Label(xalign=0)
+                name_label.set_text(description)
+                name_label.set_name("volume-menu-name")
+                name_label.set_ellipsize(Pango.EllipsizeMode.END)
+                check_label = Gtk.Label(xalign=1)
+                check_label.set_text("✓" if is_current else "")
+                check_label.set_name("volume-menu-check")
+                inner.pack_start(icon_label, False, False, 0)
+                inner.pack_start(name_label, True, True, 0)
+                inner.pack_start(check_label, False, False, 0)
+                button.add(inner)
+
+                def on_choose(_button, dev=dev_name, was_current=is_current):
+                    if not was_current:
+                        pactl(spec["move"], stream_id, dev)
+                        refresh()
+                    device_popover.popdown()
+
+                button.connect("clicked", on_choose)
+                device_menu.pack_start(button, False, False, 0)
+            device_menu.show_all()
+
+        device_popover.connect("show", fill_device_menu)
+
         def on_mute(_button):
             pactl(spec["mute"], stream_id, "toggle")
             refresh()
@@ -863,6 +974,9 @@ def popup():
             "mute": mute_button,
             "slider": slider,
             "percent": percent_label,
+            "device": device_button,
+            "device_icon": device_icon_label,
+            "device_name": device_name_label,
         }
 
     app_widgets = {}
@@ -939,6 +1053,18 @@ def popup():
                 widgets["percent"].set_text(f"{app['volume']}%")
                 widgets["mute"].set_label(
                     mute_icon(app["volume"], app["muted"], source=(app["kind"] == "source-output"))
+                )
+                stream_kind = "sink" if app["kind"] == "sink-input" else "source"
+                widgets["device"].set_visible(bool(app.get("device_name")))
+                widgets["device_icon"].set_text(
+                    device_icon(
+                        stream_kind,
+                        app.get("device_name", ""),
+                        app.get("device_description", ""),
+                    )
+                )
+                widgets["device_name"].set_text(
+                    app.get("device_description") or app.get("device_name") or ""
                 )
                 context = widgets["mute"].get_style_context()
                 if app["muted"]:
@@ -1041,6 +1167,18 @@ def popup():
         #volume-app-name { color: #ede3f5; font-size: 12px; font-weight: 600; }
         #volume-app-media { color: #776387; font-size: 11px; }
         #volume-empty { color: #776387; font-size: 12px; padding: 2px 2px 0; }
+        #volume-app-device {
+            background: #1d1427; border: 1px solid #3b2c47;
+            border-radius: 8px; padding: 2px 8px; min-height: 0;
+        }
+        #volume-app-device:hover { background: #362442; border-color: #493455; }
+        #volume-app-device-icon, #volume-app-device-chevron {
+            color: #b4a3c4; font-family: "Symbols Nerd Font"; font-size: 12px;
+        }
+        #volume-app-device-name { color: #b4a3c4; font-size: 11px; }
+        #volume-app-device:hover #volume-app-device-icon,
+        #volume-app-device:hover #volume-app-device-name,
+        #volume-app-device:hover #volume-app-device-chevron { color: #ede3f5; }
         #volume-port {
             background: transparent; color: #b4a3c4; border: 1px solid #493455;
             border-radius: 999px; padding: 2px 9px; min-height: 0; font-size: 11px;
