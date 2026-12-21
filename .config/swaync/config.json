@@ -74,7 +74,10 @@
       "show-per-app": true
     },
     "mpris": {
-      "autohide": true
+      "autohide": true,
+      "blacklist": [
+        "^org\\.mpris\\.MediaPlayer2\\.brave"
+      ]
     },
     "notifications": {
       "vexpand": true
