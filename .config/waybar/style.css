@@ -11,7 +11,7 @@ button { border: none; box-shadow: none; text-shadow: none; }
 *:hover > #custom-music, box:hover > #custom-music, eventbox:hover > #custom-music, #custom-music:hover, *:hover > #custom-music-prev, box:hover > #custom-music-prev, eventbox:hover > #custom-music-prev, #custom-music-prev:hover, *:hover > #custom-music-next, box:hover > #custom-music-next, eventbox:hover > #custom-music-next, #custom-music-next:hover { color: #cf5aff; background: #362442; }
 #clock { color: #ede3f5; font-weight: 600; padding: 0 12px; }
 #system-status { background: #241a30; border-radius: 8px; margin: 6px 2px; padding: 0 4px; }
-#custom-privacy { color: #ede3f5; padding: 0 5px; margin: 0; background: transparent; font-size: 11px; }
+#custom-privacy { color: transparent; padding: 0 5px; margin: 0; background: transparent; font-size: 11px; }
 #network, #custom-network, #pulseaudio, #custom-brightness { color: #c8bcd6; padding: 0 9px; margin: 0; background: transparent; }
 #network:hover, *:hover > #custom-network, box:hover > #custom-network, eventbox:hover > #custom-network, #custom-network:hover, #pulseaudio:hover, *:hover > #custom-brightness, box:hover > #custom-brightness, eventbox:hover > #custom-brightness, #custom-brightness:hover { color: #ede3f5; background: #362442; border-radius: 8px; }
 #custom-brightness.unavailable { color: #776387; }

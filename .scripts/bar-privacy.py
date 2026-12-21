@@ -304,25 +304,31 @@ def direct_camera_users():
 
 
 def render_state(mic_users, camera_users, location):
-    dots = []
+    active = []
     lines = []
     if mic_users:
-        dots.append(f'<span foreground="{DOT_COLORS["microphone"]}">●</span>')
+        active.append(DOT_COLORS["microphone"])
         lines.append("Microphone: " + ", ".join(mic_users))
     if camera_users:
-        dots.append(f'<span foreground="{DOT_COLORS["camera"]}">●</span>')
+        active.append(DOT_COLORS["camera"])
         lines.append("Camera: " + ", ".join(camera_users))
     if location:
-        dots.append(f'<span foreground="{DOT_COLORS["location"]}">●</span>')
+        active.append(DOT_COLORS["location"])
         lines.append("Location in use")
-    if not dots:
-        return {"text": "", "tooltip": "", "class": "idle"}
-    return {
-        "text": " ".join(dots),
-        "tooltip": html.escape("\n".join(lines)),
-        "class": "active",
-    }
 
+    # Always render three dots in one fixed-width slot so the clock and music
+    # never shift. Inactive dots are plain text, coloured transparent by CSS;
+    # active dots sit rightmost, directly beside the clock.
+    colors = [None] * (3 - len(active)) + active
+    text = " ".join(
+        f'<span foreground="{color}">●</span>' if color else "●"
+        for color in colors
+    )
+    return {
+        "text": text,
+        "tooltip": html.escape("\n".join(lines)),
+        "class": "active" if active else "idle",
+    }
 
 def main():
     objects = {}

@@ -327,7 +327,6 @@
     "exec": "~/.scripts/bar-privacy.py",
     "return-type": "json",
     "format": "{text}",
-    "hide-empty-text": true,
     "escape": false,
     "restart-interval": 2,
     "exec-on-event": false
