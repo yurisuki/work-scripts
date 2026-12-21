@@ -202,8 +202,13 @@ def list_streams(kind):
                 or "Unknown application"
             )
             media = properties.get("media.name") or ""
-            if media.strip().lower() in ("", "playback", "audio stream", name.strip().lower()):
+            media_key = media.strip().lower()
+            if (
+                media_key in ("", "playback", "audio stream", name.strip().lower())
+                or media_key.startswith("miniaudio")
+            ):
                 media = ""
+            process_id = properties.get("application.process.id") or ""
             streams.append(
                 {
                     "key": f"{kind}:{current['id']}",
@@ -213,6 +218,7 @@ def list_streams(kind):
                     "media": media.strip(),
                     "icon": (properties.get("application.icon_name") or "").strip(),
                     "binary": (properties.get("application.process.binary") or "").strip(),
+                    "pid": int(process_id) if process_id.isdigit() else 0,
                     "volume": current.get("volume", 0),
                     "muted": current.get("muted", False),
                 }
@@ -269,6 +275,119 @@ def set_default(kind, name):
                 pactl("move-source-output", stream_id, name)
 
 
+def _normalize_text(value):
+    return " ".join(
+        (value or "").replace("\u200e", "").replace("\u200f", "").split()
+    )
+
+
+def _ancestor_pids(pid):
+    seen = set()
+    while pid and pid > 1 and pid not in seen:
+        seen.add(pid)
+        yield pid
+        try:
+            data = Path(f"/proc/{pid}/stat").read_text()
+            pid = int(data.rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+
+
+def mpris_now_playing():
+    """Map process ids and player names to the track shown by MPRIS players."""
+    by_pid = {}
+    by_name = {}
+    try:
+        import gi
+
+        gi.require_version("Playerctl", "2.0")
+        from gi.repository import Playerctl
+    except Exception:
+        return {}, {}
+
+    def keep(table, key, rank, track):
+        if key not in table or rank < table[key][0]:
+            table[key] = (rank, track)
+
+    try:
+        player_names = list(Playerctl.PlayerManager().props.player_names)
+    except Exception:
+        return {}, {}
+
+    for name in player_names:
+        try:
+            player = Playerctl.Player.new_from_name(name)
+            title = _normalize_text(player.get_title())
+            artist = _normalize_text(player.get_artist())
+        except Exception:
+            continue
+        if not title and not artist:
+            continue
+        player_name = player.props.player_name or ""
+        instance = player.props.player_instance or ""
+        try:
+            playing = (
+                player.props.playback_status == Playerctl.PlaybackStatus.PLAYING
+            )
+        except Exception:
+            playing = False
+        instance_pid = 0
+        if ".instance" in instance:
+            tail = instance.rsplit(".instance", 1)[1]
+            if tail.isdigit():
+                instance_pid = int(tail)
+        kde_pid = 0
+        try:
+            metadata = player.props.metadata.unpack()
+            if isinstance(metadata, dict):
+                raw_pid = metadata.get("kde:pid")
+                if isinstance(raw_pid, int):
+                    kde_pid = raw_pid
+                elif isinstance(raw_pid, str) and raw_pid.isdigit():
+                    kde_pid = int(raw_pid)
+        except Exception:
+            pass
+        track = f"{artist} · {title}" if artist and title else (title or artist)
+        generic = not title or (
+            not artist
+            and title.casefold()
+            in (
+                "apple music - web player",
+                "apple music – web player",
+                "spotify - web player",
+                "spotify – web player",
+            )
+        )
+        rank = (
+            0 if playing else 1,
+            generic,
+            not bool(artist),
+            player_name == "plasma-browser-integration",
+        )
+        for pid in {instance_pid, kde_pid}:
+            if pid > 1:
+                keep(by_pid, pid, rank, track)
+        if player_name and player_name != "plasma-browser-integration":
+            keep(by_name, player_name.lower(), rank, track)
+    return (
+        {pid: item[1] for pid, item in by_pid.items()},
+        {name: item[1] for name, item in by_name.items()},
+    )
+
+
+def now_playing_for(app, by_pid, by_name):
+    for pid in _ancestor_pids(int(app.get("pid") or 0)):
+        if pid in by_pid:
+            return by_pid[pid]
+    for key in (
+        (app.get("binary") or "").lower(),
+        (app.get("name") or "").lower(),
+    ):
+        if key and key in by_name:
+            return by_name[key]
+    return ""
+
+
 def get_state():
     info = pactl("info")
     sink_name = ""
@@ -293,6 +412,10 @@ def get_state():
 
     sinks = list_devices("sinks")
     sources = list_devices("sources")
+    apps = list_streams("sink-input") + list_streams("source-output")
+    by_pid, by_name = mpris_now_playing()
+    for app in apps:
+        app["now_playing"] = now_playing_for(app, by_pid, by_name)
     return {
         "sink": sink_name,
         "source": source_name,
@@ -306,7 +429,7 @@ def get_state():
         "source_volume": parse_percent(pactl("get-source-volume", "@DEFAULT_SOURCE@")),
         "sink_muted": pactl("get-sink-mute", "@DEFAULT_SINK@").strip().endswith("yes"),
         "source_muted": pactl("get-source-mute", "@DEFAULT_SOURCE@").strip().endswith("yes"),
-        "apps": list_streams("sink-input") + list_streams("source-output"),
+        "apps": apps,
     }
 
 
@@ -665,12 +788,15 @@ def popup():
         name_label.set_name("volume-app-name")
         name_label.set_ellipsize(Pango.EllipsizeMode.END)
         text.pack_start(name_label, False, False, 0)
-        if app["media"]:
+        subtitle = app["now_playing"] or app["media"]
+        if subtitle:
             media_label = Gtk.Label(xalign=0)
-            media_label.set_text(app["media"])
+            media_label.set_text(subtitle)
             media_label.set_name("volume-app-media")
             media_label.set_ellipsize(Pango.EllipsizeMode.END)
             text.pack_start(media_label, False, False, 0)
+        if app["now_playing"]:
+            row.set_tooltip_text(f"{app['name']}\n{app['now_playing']}")
         percent_label = Gtk.Label(xalign=1)
         percent_label.set_name("volume-app-percent")
         percent_label.set_size_request(42, -1)
@@ -729,7 +855,14 @@ def popup():
     def rebuild_apps(apps):
         nonlocal app_signature
         signature = tuple(
-            (app["key"], app["name"], app["media"], app["icon"], app["binary"])
+            (
+                app["key"],
+                app["name"],
+                app["media"],
+                app["icon"],
+                app["binary"],
+                app["now_playing"],
+            )
             for app in apps
         )
         if signature == app_signature:
