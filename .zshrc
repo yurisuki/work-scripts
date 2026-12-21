@@ -95,3 +95,13 @@ setopt HIST_FCNTL_LOCK
 if [[ -e ~/.zsh_aliases ]]; then
   source ~/.zsh_aliases
 fi
+
+# FZF: fuzzy history (Ctrl+R), files (Ctrl+T) and directories (Alt+C).
+[[ ! -r /usr/share/fzf/key-bindings.zsh ]] || source /usr/share/fzf/key-bindings.zsh
+[[ ! -r /usr/share/fzf/completion.zsh ]] || source /usr/share/fzf/completion.zsh
+
+# Violet Night colours for every fzf popup.
+export FZF_DEFAULT_OPTS="--height=60% --layout=reverse --border=rounded --info=inline --prompt='  ' --pointer='▶' --marker='✓' --color=bg:#171020,bg+:#362442,fg:#ede3f5,fg+:#ffffff,hl:#cf5aff,hl+:#cf5aff,pointer:#cf5aff,marker:#cf5aff,spinner:#cf5aff,info:#b4a3c4,header:#b4a3c4,prompt:#cf5aff,border:#493455,separator:#493455"
+# Search hidden files too (fd respects .gitignore); directories for Alt+C.
+export FZF_CTRL_T_COMMAND='fd --type f --hidden --follow --exclude .git'
+export FZF_ALT_C_COMMAND='fd --type d --hidden --follow --exclude .git'
