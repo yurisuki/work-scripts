@@ -10,6 +10,7 @@ the default microphone at the bottom. Device buttons open a compact menu for
 choosing another sink/source; ports of the selected device (for example
 speakers and headphones on one card) stay as small pills under the slider.
 """
+import array
 import os
 import re
 import subprocess
@@ -20,6 +21,10 @@ RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
 PIDFILE = RUNTIME / "violet-volume.pid"
 WEATHER_PIDFILE = RUNTIME / "violet-weather.pid"
 WIFI_PIDFILE = RUNTIME / "violet-wifi.pid"
+
+# Client name of the popup's own microphone level meter, filtered from the
+# application list (it is the popup listening, not an app).
+METER_NAME = 'violet-volume-meter'
 
 STREAMS = {
     "sink-input": {
@@ -272,6 +277,7 @@ def list_streams(kind):
         elif stripped.startswith("Volume:") and "volume" not in current:
             current["volume"] = parse_percent(stripped.split(":", 1)[1])
     flush()
+    streams = [item for item in streams if item["name"] != METER_NAME]
     return sorted(streams, key=lambda item: (item["kind"] != "sink-input", item["name"].lower(), item["id"]))
 
 
@@ -624,7 +630,13 @@ def popup():
         ports_box.set_halign(Gtk.Align.START)
         ports_box.set_no_show_all(True)
 
+        level = Gtk.ProgressBar()
+        level.set_name("volume-level")
+        level.set_fraction(0)
+
         card.pack_start(controls, False, False, 0)
+        if kind == "source":
+            card.pack_start(level, False, False, 0)
         card.pack_start(selector, False, False, 0)
         card.pack_start(ports_box, False, False, 0)
 
@@ -667,6 +679,7 @@ def popup():
             "popover": popover,
             "menu": menu,
             "ports": ports_box,
+            "level": level,
             "menu_signature": None,
         }
 
@@ -979,6 +992,87 @@ def popup():
             "device_name": device_name_label,
         }
 
+    meter = {"proc": None, "watch": None, "decay": None, "level": 0.0}
+
+    def set_level(percent):
+        meter["level"] = percent
+        sections["source"]["level"].set_fraction(max(0.0, min(1.0, percent / 100)))
+
+    def meter_decay():
+        if meter["proc"] is None:
+            return False
+        set_level(meter["level"] * 0.85)
+        return True
+
+    def meter_readable(fd, condition):
+        if hasattr(fd, "fileno"):
+            fd = fd.fileno()
+        if condition & (GLib.IO_HUP | GLib.IO_ERR):
+            meter["watch"] = None
+            return False
+        try:
+            chunk = os.read(fd, 3200)
+        except OSError:
+            meter["watch"] = None
+            return False
+        if not chunk:
+            meter["watch"] = None
+            return False
+        samples = array.array("h")
+        samples.frombytes(chunk[: len(chunk) // 2 * 2])
+        peak = max((abs(value) for value in samples), default=0) * 100 / 32768
+        if peak > meter["level"]:
+            set_level(peak)
+        return True
+
+    def stop_meter():
+        if meter["watch"] is not None:
+            GLib.source_remove(meter["watch"])
+            meter["watch"] = None
+        if meter["decay"] is not None:
+            GLib.source_remove(meter["decay"])
+            meter["decay"] = None
+        proc, meter["proc"] = meter["proc"], None
+        if proc is not None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+        set_level(0)
+
+    def start_meter():
+        if meter["proc"] is not None:
+            return
+        try:
+            proc = subprocess.Popen(
+                [
+                    "parec", "-n", METER_NAME,
+                    "--device=@DEFAULT_SOURCE@",
+                    "--format=s16le", "--rate=8000", "--channels=1",
+                    "--latency-msec=50",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            return
+        meter["proc"] = proc
+        meter["watch"] = GLib.io_add_watch(
+            proc.stdout,
+            GLib.PRIORITY_DEFAULT,
+            GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR,
+            meter_readable,
+        )
+        meter["decay"] = GLib.timeout_add(100, meter_decay)
+
     app_widgets = {}
     app_signature = None
 
@@ -1179,6 +1273,14 @@ def popup():
         #volume-app-device:hover #volume-app-device-icon,
         #volume-app-device:hover #volume-app-device-name,
         #volume-app-device:hover #volume-app-device-chevron { color: #ede3f5; }
+        #volume-level trough {
+            background: #1d1427; border: 1px solid #3b2c47;
+            border-radius: 4px; min-height: 6px;
+        }
+        #volume-level progress {
+            background-image: linear-gradient(90deg, #cf5aff, #ff799d);
+            border-radius: 4px; min-height: 6px;
+        }
         #volume-port {
             background: transparent; color: #b4a3c4; border: 1px solid #493455;
             border-radius: 999px; padding: 2px 9px; min-height: 0; font-size: 11px;
@@ -1217,8 +1319,10 @@ def popup():
 
     window.show_all()
     apply_state(state)  # after show_all so visibility choices (ports, apps) stick
+    start_meter()
     GLib.timeout_add(1000, poll)
     Gtk.main()
+    stop_meter()
     try:
         if PIDFILE.read_text().strip() == str(os.getpid()):
             PIDFILE.unlink(missing_ok=True)
