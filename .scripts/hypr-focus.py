@@ -20,6 +20,19 @@ def active():
     return subprocess.run(['systemctl', '--user', 'is-active', '--quiet', UNIT], timeout=5).returncode == 0
 
 
+def set_dnd(enabled):
+    """Set SwayNC DND, marking the change so the DND sync daemon ignores it."""
+    current = run('swaync-client', '-D', '-sw').lower() == 'true'
+    if current == enabled:
+        return
+    try:
+        (Path(os.environ['XDG_RUNTIME_DIR']) / 'violet-focus.dnd-intent').write_text(
+            'true' if enabled else 'false')
+    except OSError:
+        pass
+    run('swaync-client', '-dn' if enabled else '-df', '-sw')
+
+
 def notify_state(enabled):
     subprocess.run([
         str(Path.home() / '.scripts/hypr-osd.py'), 'focus', '100' if enabled else '0',
@@ -35,7 +48,8 @@ def main():
         print(json.dumps({'text': '󰒳' if enabled else '󰾰', 'class': 'active' if enabled else 'inactive',
                           'tooltip': 'Work mode: DND + keep screen awake' if enabled else 'Work mode off · click to enable'}))
         return
-    if action not in ('toggle', 'fullscreen-on', 'fullscreen-off', 'inhibit-on', 'inhibit-off'):
+    if action not in ('toggle', 'fullscreen-on', 'fullscreen-off', 'inhibit-on',
+                      'inhibit-off', 'manual-on', 'manual-off'):
         raise ValueError(f'Unknown action: {action}')
     with (runtime / 'violet-focus.lock').open('w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -45,7 +59,10 @@ def main():
         saved.setdefault('manual', was_active)
         saved.setdefault('fullscreen', False)
         saved.setdefault('inhibit', False)
-        if action == 'toggle':
+        touch_dnd = action not in ('manual-on', 'manual-off')
+        if action in ('manual-on', 'manual-off'):
+            saved['manual'] = action == 'manual-on'
+        elif action == 'toggle':
             saved['manual'] = not saved['manual']
         else:
             if action.startswith('fullscreen-'):
@@ -56,7 +73,8 @@ def main():
         if not enabled and was_active:
             run('systemctl', '--user', 'stop', UNIT)
             previous = saved.get('dnd', False)
-            run('swaync-client', '-dn' if previous else '-df', '-sw')
+            if touch_dnd:
+                set_dnd(previous)
             state.unlink(missing_ok=True)
             if saved.get('notifications'):
                 try:
@@ -75,10 +93,12 @@ def main():
                     '--property=PartOf=graphical-session.target',
                     'systemd-inhibit', '--what=idle', '--who=Violet Night', '--why=Work mode',
                     '--mode=block', 'sleep', 'infinity')
-                run('swaync-client', '-dn', '-sw')
+                if touch_dnd:
+                    set_dnd(True)
             except Exception:
                 subprocess.run(['systemctl', '--user', 'stop', UNIT, NOTIFICATIONS_UNIT], check=False)
-                subprocess.run(['swaync-client', '-dn' if previous else '-df', '-sw'], check=False)
+                if touch_dnd:
+                    subprocess.run(['swaync-client', '-dn' if previous else '-df', '-sw'], check=False)
                 state.unlink(missing_ok=True)
                 raise
         if enabled:
