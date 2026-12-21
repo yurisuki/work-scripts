@@ -388,6 +388,26 @@ def now_playing_for(app, by_pid, by_name):
     return ""
 
 
+def attach_now_playing(apps):
+    by_pid, by_name = mpris_now_playing()
+    counts = {}
+    for app in apps:
+        app["now_playing"] = now_playing_for(app, by_pid, by_name)
+    for app in apps:
+        if app["now_playing"]:
+            key = (app["name"].strip().casefold(), app["now_playing"])
+            counts[key] = counts.get(key, 0) + 1
+    # Several streams often share one browser audio process (and one MPRIS
+    # player), so there is no safe one-to-one track match. Do not repeat the
+    # same title on every row.
+    for app in apps:
+        if app["now_playing"]:
+            key = (app["name"].strip().casefold(), app["now_playing"])
+            if counts[key] > 1:
+                app["now_playing"] = ""
+    return apps
+
+
 def get_state():
     info = pactl("info")
     sink_name = ""
@@ -412,10 +432,9 @@ def get_state():
 
     sinks = list_devices("sinks")
     sources = list_devices("sources")
-    apps = list_streams("sink-input") + list_streams("source-output")
-    by_pid, by_name = mpris_now_playing()
-    for app in apps:
-        app["now_playing"] = now_playing_for(app, by_pid, by_name)
+    apps = attach_now_playing(
+        list_streams("sink-input") + list_streams("source-output")
+    )
     return {
         "sink": sink_name,
         "source": source_name,

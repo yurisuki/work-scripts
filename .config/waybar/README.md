@@ -3,8 +3,9 @@
 - Network left-click and Super+W: open or focus the same centered nmtui terminal.
 - Audio left-click: open the volume sidebar with output, microphone, and
   per-application volume/mute controls; wheel changes volume. App rows show
-  the current MPRIS title/artist when available. Click a device selector to
-  change output/input, or a port pill to switch speakers/headphones.
+  the current MPRIS title/artist when one stream can be matched safely (not
+  when multiple streams share the same browser audio process). Click a device
+  selector to change output/input, or a port pill to switch speakers/headphones.
   Right-click mutes the output.
 - Brightness: wheel changes by 5%; requests are coalesced by a single worker.
   The slider has been removed. DDC/CI hardware still has its own write latency.
