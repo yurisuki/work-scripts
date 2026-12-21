@@ -32,3 +32,14 @@ scale trough highlight { background: #cf5aff; }
 .widget-dnd switch, .widget-dnd switch slider { border-radius: 8px; }
 .widget-volume { margin: 8px 0; }
 .notification-row .notification-background .notification .notification-default-action { padding: 12px; }
+
+/* Focus-mode toggle button in the notification centre. */
+.widget-buttons-grid flowboxchild > button {
+    background: #241a30; color: #d2c1f3;
+    border: 1px solid #493455; border-radius: 8px; min-height: 32px;
+}
+.widget-buttons-grid flowboxchild > button:hover { background: #362442; color: #ede3f5; }
+.widget-buttons-grid flowboxchild > button.toggle:checked {
+    background: #362442; color: #ff799d; border-color: #ff799d;
+    box-shadow: inset 0 -2px #ff799d;
+}

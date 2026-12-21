@@ -55,7 +55,7 @@
   },
   "widgets": [
     "title",
-    "dnd",
+    "buttons-grid",
     "volume",
     "mpris",
     "notifications"
@@ -66,8 +66,16 @@
       "clear-all-button": true,
       "button-text": "Clear"
     },
-    "dnd": {
-      "text": "Do not disturb"
+    "buttons-grid": {
+      "buttons-per-row": 1,
+      "actions": [
+        {
+          "label": "Focus mode",
+          "type": "toggle",
+          "command": "~/.scripts/hypr-focus.py toggle",
+          "update-command": "systemctl --user is-active --quiet violet-focus.service && echo true || echo false"
+        }
+      ]
     },
     "volume": {
       "label": "󰕾",

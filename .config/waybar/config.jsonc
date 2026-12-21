@@ -164,7 +164,7 @@
       "dnd-inhibited-none": "󰂛"
     },
     "on-click": "swaync-client -t -sw",
-    "on-click-right": "swaync-client -d -sw",
+    "on-click-right": "~/.scripts/hypr-focus.py toggle",
     "escape": true,
     "restart-interval": 2,
     "exec-on-event": false
