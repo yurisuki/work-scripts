@@ -70,7 +70,7 @@
       "buttons-per-row": 1,
       "actions": [
         {
-          "label": "Focus mode",
+          "label": "󰂛  Focus mode",
           "type": "toggle",
           "command": "~/.scripts/hypr-focus.py toggle",
           "update-command": "systemctl --user is-active --quiet violet-focus.service && echo true || echo false"
