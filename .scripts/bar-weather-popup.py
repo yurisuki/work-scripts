@@ -250,6 +250,7 @@ def popup():
             "Weather", "☁", "—", "No city set", {}, 0,
         )
     fetch_state = {"generation": 0}
+    city_state = {"name": settings_location}
 
     window = Gtk.Window()
     window.set_name("violet-weather")
@@ -323,6 +324,10 @@ def popup():
     # ── Header: location, refresh, close ─────────────────────────────────
     header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     title_label = label(f"\U000f034e  {location}", "weather-location")  # md-map-marker
+    edit_button = Gtk.Button(label="\U000f03eb")  # md-pencil
+    edit_button.set_name("weather-nav")
+    edit_button.set_tooltip_text("Change city")
+    edit_button.set_valign(Gtk.Align.CENTER)
     refresh_button = Gtk.Button(label="\U000f0450")  # md-refresh
     refresh_button.set_name("weather-nav")
     refresh_button.set_tooltip_text("Refresh now")
@@ -332,6 +337,7 @@ def popup():
     close_button.set_valign(Gtk.Align.CENTER)
     close_button.connect("clicked", lambda button: Gtk.main_quit())
     header.pack_start(title_label, True, True, 0)
+    header.pack_start(edit_button, False, False, 0)
     header.pack_start(refresh_button, False, False, 0)
     header.pack_start(close_button, False, False, 0)
     content.pack_start(header, False, False, 0)
@@ -350,7 +356,8 @@ def popup():
     location_box.set_visible(False)
     content.pack_start(location_box, False, False, 0)
 
-    def show_location_input():
+    def show_location_input(prefill=""):
+        location_entry.set_text(prefill)
         location_box.set_visible(True)
         # location_box has no_show_all set, so show its children explicitly.
         for child in location_box.get_children():
@@ -479,8 +486,14 @@ def popup():
         except OSError as error:
             set_footer(fetched, f"Could not save the city: {error}")
             return
+        city_state["name"] = city
         title_label.set_text(f"\U000f034e  {city}")
         hide_location_input()
+        # Nudge Waybar so the bar module reloads with the new city right away.
+        try:
+            subprocess.run(["pkill", "-RTMIN+14", "-x", "waybar"], check=False)
+        except OSError:
+            pass
         refresh()
 
     def on_location_key(_widget, event):
@@ -562,7 +575,7 @@ def popup():
             if generation != fetch_state["generation"]:
                 return False
             set_footer(fetched, error_message(error))
-            if not settings_location:
+            if not city_state["name"]:
                 show_location_input()
             return False
 
@@ -586,6 +599,7 @@ def popup():
             target=fetch_in_background, args=(generation,), daemon=True
         ).start()
 
+    edit_button.connect("clicked", lambda button: show_location_input(city_state["name"]))
     refresh_button.connect("clicked", lambda button: refresh())
     location_set.connect("clicked", lambda button: submit_location())
     location_entry.connect("activate", lambda entry: submit_location())

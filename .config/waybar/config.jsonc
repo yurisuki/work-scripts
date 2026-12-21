@@ -263,6 +263,7 @@
     "exec": "~/.scripts/bar-weather.py",
     "return-type": "json",
     "interval": 1800,
+    "signal": 14,
     "on-click": "python3 ~/.scripts/bar-weather-popup.py",
     "on-click-right": "kitty -e nvim ~/.config/waybar/weather.json"
   },
