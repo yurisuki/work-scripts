@@ -23,6 +23,10 @@
   whenever hyprsunset is warming the screen to 4000 K, and hidden during the day
   when inactive. Click to toggle (Super+Shift+N).
 - Network, audio and brightness share one status group.
+- Privacy indicators: coloured dots appear just left of the clock while in use —
+  orange for the microphone, green for the camera and blue for location. Hover
+  to see the applications. Microphone/camera capture is read from PipeWire (plus
+  direct V4L2 camera opens); location uses GeoClue when available.
 - Super+Ctrl+R reloads Hyprland and refreshes Waybar configuration, locale and CSS.
 - Workspaces: 1–5 always visible; 6–10 appear only when selected or occupied.
   Mouse wheel cycles persistent and existing workspaces.
