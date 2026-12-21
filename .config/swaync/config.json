@@ -17,6 +17,7 @@
   "timeout-critical": 0,
   "fit-to-screen": true,
   "keyboard-shortcuts": true,
+  "notification-inline-replies": true,
   "notification-grouping": true,
   "hide-on-clear": false,
   "notification-visibility": {
@@ -58,6 +59,7 @@
     "buttons-grid",
     "volume",
     "mpris",
+    "inhibitors",
     "notifications"
   ],
   "widget-config": {
@@ -86,6 +88,10 @@
       "blacklist": [
         "^org\\.mpris\\.MediaPlayer2\\.brave"
       ]
+    },
+    "inhibitors": {
+      "text": "Inhibitors",
+      "clear-all-button": false
     },
     "notifications": {
       "vexpand": true
