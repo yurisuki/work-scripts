@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Waybar volume popup: default-device sliders with a device picker.
+"""Waybar volume popup with device and per-application controls.
 
 Invoked from the pulseaudio module's on-click. Run without arguments it
 toggles: if the popup is already open it closes, otherwise it opens.
-Sliders and mute buttons control the current default sink/source. Below
-each slider, every sink/source is listed as a button that makes it the
-default device. When the default device offers several ports (e.g.
-speakers vs headphones on one card, which PipeWire reports as a single
-device), its ports are listed between the slider and the device list so one
-can be selected explicitly instead of relying on jack detection.
+
+The card keeps the common actions close together: the default output at the
+top, every application that is currently playing or recording below it, and
+the default microphone at the bottom. Device buttons open a compact menu for
+choosing another sink/source; ports of the selected device (for example
+speakers and headphones on one card) stay as small pills under the slider.
 """
 import os
 import re
@@ -20,6 +20,21 @@ RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
 PIDFILE = RUNTIME / "violet-volume.pid"
 WEATHER_PIDFILE = RUNTIME / "violet-weather.pid"
 WIFI_PIDFILE = RUNTIME / "violet-wifi.pid"
+
+STREAMS = {
+    "sink-input": {
+        "list": "sink-inputs",
+        "prefix": "Sink Input",
+        "volume": "set-sink-input-volume",
+        "mute": "set-sink-input-mute",
+    },
+    "source-output": {
+        "list": "source-outputs",
+        "prefix": "Source Output",
+        "volume": "set-source-output-volume",
+        "mute": "set-source-output-mute",
+    },
+}
 
 
 def _popup_pid(pidfile, marker):
@@ -162,6 +177,77 @@ def list_devices(kind):
     return devices
 
 
+def _property_value(raw):
+    value = raw.strip()
+    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+        value = value[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    return value
+
+
+def list_streams(kind):
+    """Active playback/recording streams with their application details."""
+    spec = STREAMS[kind]
+    streams = []
+    current = None
+    in_properties = False
+
+    def flush():
+        nonlocal current, in_properties
+        if current is not None and current.get("id") is not None:
+            properties = current.get("properties", {})
+            name = (
+                properties.get("application.name")
+                or properties.get("node.name")
+                or properties.get("application.process.binary")
+                or "Unknown application"
+            )
+            media = properties.get("media.name") or ""
+            if media.strip().lower() in ("", "playback", "audio stream", name.strip().lower()):
+                media = ""
+            streams.append(
+                {
+                    "key": f"{kind}:{current['id']}",
+                    "id": current["id"],
+                    "kind": kind,
+                    "name": name.strip() or "Unknown application",
+                    "media": media.strip(),
+                    "icon": (properties.get("application.icon_name") or "").strip(),
+                    "binary": (properties.get("application.process.binary") or "").strip(),
+                    "volume": current.get("volume", 0),
+                    "muted": current.get("muted", False),
+                }
+            )
+        current = None
+        in_properties = False
+
+    for line in pactl("list", spec["list"]).splitlines():
+        stripped = line.strip()
+        if stripped.startswith(spec["prefix"] + " #"):
+            flush()
+            try:
+                stream_id = int(stripped.split("#", 1)[1].split()[0])
+            except (IndexError, ValueError):
+                stream_id = None
+            current = {"id": stream_id, "properties": {}}
+            continue
+        if current is None:
+            continue
+        if stripped.startswith("Properties:"):
+            in_properties = True
+            continue
+        if in_properties:
+            if " = " in stripped:
+                key, value = stripped.split(" = ", 1)
+                current["properties"][key.strip()] = _property_value(value)
+            continue
+        if stripped.startswith("Mute:"):
+            current["muted"] = stripped.split(":", 1)[1].strip() == "yes"
+        elif stripped.startswith("Volume:") and "volume" not in current:
+            current["volume"] = parse_percent(stripped.split(":", 1)[1])
+    flush()
+    return sorted(streams, key=lambda item: (item["kind"] != "sink-input", item["name"].lower(), item["id"]))
+
+
 def set_port(kind, name, port):
     """Set the active port of a sink/source (e.g. speakers vs headphones)."""
     pactl("set-sink-port" if kind == "sink" else "set-source-port", name, port)
@@ -220,6 +306,7 @@ def get_state():
         "source_volume": parse_percent(pactl("get-source-volume", "@DEFAULT_SOURCE@")),
         "sink_muted": pactl("get-sink-mute", "@DEFAULT_SINK@").strip().endswith("yes"),
         "source_muted": pactl("get-source-mute", "@DEFAULT_SOURCE@").strip().endswith("yes"),
+        "apps": list_streams("sink-input") + list_streams("source-output"),
     }
 
 
@@ -257,9 +344,9 @@ def popup():
         GtkLayerShell.set_anchor(window, edge, True)
     GtkLayerShell.set_exclusive_zone(window, -1)
 
-    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     content.set_name("volume-content")
-    content.set_size_request(360, -1)
+    content.set_size_request(372, -1)
     wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
     wrapper.set_halign(Gtk.Align.END)
     wrapper.set_valign(Gtk.Align.START)
@@ -270,9 +357,7 @@ def popup():
 
     def on_outside_click(_widget, event):
         allocation = content.get_allocation()
-        translated = content.translate_coordinates(
-            window, allocation.x, allocation.y
-        )
+        translated = content.translate_coordinates(window, allocation.x, allocation.y)
         if not translated:
             origin_x, origin_y = allocation.x, allocation.y
         elif len(translated) == 3:
@@ -295,20 +380,75 @@ def popup():
         label.set_name("volume-section")
         return label
 
-    def make_row(kind):
-        """Default-device slider row for one kind ('sink' or 'source')."""
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        name_label = Gtk.Label(xalign=0)
-        name_label.set_name("volume-device")
-        name_label.set_line_wrap(True)
+    def mute_icon(volume, muted, source=False):
+        if source:
+            return "󰍭" if muted else "󰍬"
+        if muted:
+            return "󰝟"
+        return "󰕿" if volume <= 33 else "󰖀" if volume <= 66 else "󰕾"
+
+    def current_port(devices, current):
+        for device_name, _desc, port, _ports in devices:
+            if device_name == current:
+                return port
+        return ""
+
+    def make_section(kind):
+        """Compact default-device card with a volume slider and device menu."""
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.set_name("volume-card")
+
+        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         mute_button = Gtk.Button()
         mute_button.set_name("volume-mute")
+        mute_button.set_valign(Gtk.Align.CENTER)
         slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
         slider.set_draw_value(False)
-        slider.set_size_request(220, -1)
+        slider.set_hexpand(True)
         percent_label = Gtk.Label(xalign=1)
         percent_label.set_name("volume-percent")
-        percent_label.set_size_request(48, -1)
+        percent_label.set_size_request(42, -1)
+        controls.pack_start(mute_button, False, False, 0)
+        controls.pack_start(slider, True, True, 0)
+        controls.pack_start(percent_label, False, False, 0)
+
+        selector = Gtk.MenuButton()
+        selector.set_name("volume-device-button")
+        selector.set_hexpand(True)
+        selector.set_tooltip_text(
+            "Change output device" if kind == "sink" else "Change input device"
+        )
+        selector_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        selector_icon = Gtk.Label(xalign=0.5)
+        selector_icon.set_name("volume-device-icon")
+        selector_icon.set_size_request(22, -1)
+        selector_name = Gtk.Label(xalign=0)
+        selector_name.set_name("volume-device-name")
+        selector_name.set_ellipsize(Pango.EllipsizeMode.END)
+        selector_name.set_hexpand(True)
+        chevron = Gtk.Label()
+        chevron.set_text("󰅀")
+        chevron.set_name("volume-device-chevron")
+        selector_box.pack_start(selector_icon, False, False, 0)
+        selector_box.pack_start(selector_name, True, True, 0)
+        selector_box.pack_start(chevron, False, False, 0)
+        selector.add(selector_box)
+
+        popover = Gtk.Popover()
+        popover.set_position(Gtk.PositionType.BOTTOM)
+        popover.get_style_context().add_class("volume-popover")
+        menu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        menu.set_name("volume-menu")
+        popover.add(menu)
+        selector.set_popover(popover)
+
+        ports_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        ports_box.set_halign(Gtk.Align.START)
+        ports_box.set_no_show_all(True)
+
+        card.pack_start(controls, False, False, 0)
+        card.pack_start(selector, False, False, 0)
+        card.pack_start(ports_box, False, False, 0)
 
         master = "@DEFAULT_SINK@" if kind == "sink" else "@DEFAULT_SOURCE@"
         set_volume = "set-sink-volume" if kind == "sink" else "set-source-volume"
@@ -321,7 +461,14 @@ def popup():
         def on_value_changed(scale):
             if guard["updating"]:
                 return
-            pactl(set_volume, master, f"{int(scale.get_value())}%")
+            value = int(scale.get_value())
+            percent_label.set_text(f"{value}%")
+            pactl(set_volume, master, f"{value}%")
+
+        def on_release(_widget, _event):
+            guard["dragging"] = False
+            refresh()
+            return False
 
         mute_button.connect("clicked", on_mute)
         slider.connect("value-changed", on_value_changed)
@@ -329,70 +476,93 @@ def popup():
             "button-press-event",
             lambda _w, _e: guard.update(dragging=True) or False,
         )
-        slider.connect(
-            "button-release-event",
-            lambda _w, _e: guard.update(dragging=False) or False,
+        slider.connect("button-release-event", on_release)
+
+        return {
+            "card": card,
+            "mute": mute_button,
+            "slider": slider,
+            "percent": percent_label,
+            "selector": selector,
+            "selector_icon": selector_icon,
+            "selector_name": selector_name,
+            "popover": popover,
+            "menu": menu,
+            "ports": ports_box,
+            "menu_signature": None,
+        }
+
+    sections = {"sink": make_section("sink"), "source": make_section("source")}
+
+    def rebuild_device_menu(kind, devices, default_name):
+        section = sections[kind]
+        signature = (
+            default_name,
+            tuple((name, desc, port) for name, desc, port, _ports in devices),
         )
+        if section["menu_signature"] == signature:
+            return
+        section["menu_signature"] = signature
+        menu = section["menu"]
+        for child in menu.get_children():
+            menu.remove(child)
 
-        ports_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        ports_box.set_no_show_all(True)  # visibility managed by rebuild_ports
-        devices_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        devices_box.set_no_show_all(True)  # visibility managed by rebuild_devices
-        devices_box.set_margin_top(4)
+        heading = Gtk.Label(xalign=0)
+        heading.set_text("OUTPUT DEVICES" if kind == "sink" else "INPUT DEVICES")
+        heading.set_name("volume-menu-heading")
+        menu.pack_start(heading, False, False, 0)
 
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        row.pack_start(mute_button, False, False, 0)
-        row.pack_start(slider, True, True, 0)
-        row.pack_start(percent_label, False, False, 0)
-        box.pack_start(name_label, False, False, 0)
-        box.pack_start(row, False, False, 0)
-        box.pack_start(ports_box, False, False, 0)
-        box.pack_start(devices_box, False, False, 0)
-        return (
-            box, name_label, mute_button, slider, percent_label,
-            ports_box, devices_box,
-        )
+        for device_name, description, active_port, _ports in devices:
+            is_default = device_name == default_name
+            button = Gtk.Button()
+            button.set_name("volume-menu-row")
+            if is_default:
+                button.get_style_context().add_class("active")
+            active_description = next(
+                (desc for pname, desc, _avail in _ports if pname == active_port),
+                active_port,
+            )
+            button.set_tooltip_text(
+                " · ".join(
+                    part
+                    for part in (
+                        "Default" if is_default else "",
+                        active_description,
+                    )
+                    if part
+                )
+            )
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            icon_label = Gtk.Label(xalign=0.5)
+            icon_label.set_text(device_icon(kind, device_name, description, active_port))
+            icon_label.set_name("volume-menu-icon")
+            icon_label.set_size_request(22, -1)
+            name_label = Gtk.Label(xalign=0)
+            name_label.set_text(description)
+            name_label.set_name("volume-menu-name")
+            name_label.set_ellipsize(Pango.EllipsizeMode.END)
+            check_label = Gtk.Label(xalign=1)
+            check_label.set_text("✓" if is_default else "")
+            check_label.set_name("volume-menu-check")
+            inner.pack_start(icon_label, False, False, 0)
+            inner.pack_start(name_label, True, True, 0)
+            inner.pack_start(check_label, False, False, 0)
+            button.add(inner)
 
-    header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    title_label = Gtk.Label(xalign=0)
-    title_label.set_text("Volume")
-    title_label.set_name("volume-title")
-    close_button = Gtk.Button(label="✕")
-    close_button.set_name("volume-nav")
-    close_button.set_valign(Gtk.Align.CENTER)
-    close_button.connect("clicked", lambda button: Gtk.main_quit())
-    header.pack_start(title_label, True, True, 0)
-    header.pack_start(close_button, False, False, 0)
-    content.pack_start(header, False, False, 0)
+            def on_choose(_button, dev=device_name, was_default=is_default):
+                if not was_default:
+                    set_default(kind, dev)
+                    refresh()
+                section["popover"].popdown()
 
-    content.pack_start(section_title("OUTPUT"), False, False, 0)
-    sink_box, sink_name, sink_mute, sink_slider, sink_percent, sink_ports_box, sink_devices_box = make_row("sink")
-    content.pack_start(sink_box, False, False, 0)
+            button.connect("clicked", on_choose)
+            menu.pack_start(button, False, False, 0)
+        menu.show_all()
 
-    content.pack_start(section_title("INPUT"), False, False, 0)
-    source_box, source_name, source_mute, source_slider, source_percent, source_ports_box, source_devices_box = make_row("source")
-    content.pack_start(source_box, False, False, 0)
-
-    def sink_mute_icon(volume, muted):
-        # Same level glyphs as hypr-osd.py.
-        if muted:
-            return "󰝟"
-        return "󰕿" if volume <= 33 else "󰖀" if volume <= 66 else "󰕾"
-
-    def current_port(devices, current):
-        for device_name, _desc, port, _ports in devices:
-            if device_name == current:
-                return port
-        return ""
-
-    # Port buttons are rebuilt only when the device, its ports, their
-    # availability, or the active port changes (jack events show up here);
-    # rebuilding on every poll would flicker under the pointer.
     port_signatures = {"sink": None, "source": None}
-    ports_boxes = {"sink": sink_ports_box, "source": source_ports_box}
 
     def rebuild_ports(kind, device_name, ports, active_port):
-        box = ports_boxes[kind]
+        box = sections[kind]["ports"]
         box.set_visible(len(ports) > 1)
         signature = (device_name, active_port, tuple(ports))
         if port_signatures[kind] == signature:
@@ -428,120 +598,246 @@ def popup():
 
             button.connect("clicked", on_port)
             box.pack_start(button, False, False, 0)
-        # box has no_show_all set, so show_all on it would not recurse to the
-        # buttons; show each button (and its label) explicitly.
+        # box has no_show_all set, so show each button (and its label) explicitly.
         for child in box.get_children():
             child.show_all()
 
-    # Every sink/source at once, each row setting it as the default device
-    # (instead of cycling with a toggle button). Rebuilt only on changes,
-    # like the port rows above.
-    device_signatures = {"sink": None, "source": None}
-    devices_boxes = {"sink": sink_devices_box, "source": source_devices_box}
+    def desktop_icon_name(candidates):
+        try:
+            try:
+                from gi.repository import GioUnix as GioDesktop
+            except ImportError:
+                from gi.repository import Gio as GioDesktop
+            desktop_class = GioDesktop.DesktopAppInfo
+        except (ImportError, AttributeError):
+            return ""
+        for candidate in candidates:
+            if not candidate:
+                continue
+            desktop_id = candidate if candidate.endswith(".desktop") else candidate + ".desktop"
+            try:
+                info = desktop_class.new(desktop_id)
+                if info is not None:
+                    icon = info.get_icon()
+                    name = icon.to_string() if icon is not None else ""
+                    if name:
+                        return name
+            except Exception:
+                continue
+        return ""
 
-    def rebuild_devices(kind, devices, default_name):
-        box = devices_boxes[kind]
-        box.set_visible(bool(devices))
-        signature = (
-            default_name,
-            tuple((name, desc, port, tuple(ports)) for name, desc, port, ports in devices),
+    def themed_app_icon(app):
+        theme = Gtk.IconTheme.get_default()
+        normalized = re.sub(r"[^a-z0-9]+", "-", app["name"].lower()).strip("-")
+        candidates = []
+        if app["icon"]:
+            candidates.append(app["icon"])
+        if app["binary"]:
+            candidates.extend((app["binary"], app["binary"].lower()))
+        if normalized:
+            candidates.extend((normalized, f"{normalized}-browser"))
+        desktop_icon = desktop_icon_name(candidates)
+        if desktop_icon:
+            candidates.insert(0, desktop_icon)
+        for candidate in candidates:
+            if candidate and theme.has_icon(candidate):
+                image = Gtk.Image.new_from_icon_name(candidate, Gtk.IconSize.BUTTON)
+                image.set_pixel_size(18)
+                image.set_name("volume-app-image")
+                image.set_size_request(24, -1)
+                image.set_halign(Gtk.Align.CENTER)
+                return image
+        label = Gtk.Label(xalign=0.5)
+        label.set_text("󰍬" if app["kind"] == "source-output" else "󰝚")
+        label.set_name("volume-app-icon")
+        label.set_size_request(24, -1)
+        return label
+
+    def make_app_row(app):
+        row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        row.set_name("volume-app")
+
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        icon = themed_app_icon(app)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        name_label = Gtk.Label(xalign=0)
+        name_label.set_text(app["name"])
+        name_label.set_name("volume-app-name")
+        name_label.set_ellipsize(Pango.EllipsizeMode.END)
+        text.pack_start(name_label, False, False, 0)
+        if app["media"]:
+            media_label = Gtk.Label(xalign=0)
+            media_label.set_text(app["media"])
+            media_label.set_name("volume-app-media")
+            media_label.set_ellipsize(Pango.EllipsizeMode.END)
+            text.pack_start(media_label, False, False, 0)
+        percent_label = Gtk.Label(xalign=1)
+        percent_label.set_name("volume-app-percent")
+        percent_label.set_size_request(42, -1)
+        mute_button = Gtk.Button()
+        mute_button.set_name("volume-mute")
+        mute_button.set_valign(Gtk.Align.CENTER)
+        top.pack_start(icon, False, False, 0)
+        top.pack_start(text, True, True, 0)
+        top.pack_start(percent_label, False, False, 0)
+        top.pack_start(mute_button, False, False, 0)
+
+        slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        slider.set_draw_value(False)
+        slider.set_hexpand(True)
+        slider.set_margin_start(32)
+        row.pack_start(top, False, False, 0)
+        row.pack_start(slider, False, False, 0)
+
+        spec = STREAMS[app["kind"]]
+        stream_id = str(app["id"])
+
+        def on_mute(_button):
+            pactl(spec["mute"], stream_id, "toggle")
+            refresh()
+
+        def on_value_changed(scale):
+            if guard["updating"]:
+                return
+            value = int(scale.get_value())
+            percent_label.set_text(f"{value}%")
+            pactl(spec["volume"], stream_id, f"{value}%")
+
+        def on_release(_widget, _event):
+            guard["dragging"] = False
+            refresh()
+            return False
+
+        mute_button.connect("clicked", on_mute)
+        slider.connect("value-changed", on_value_changed)
+        slider.connect(
+            "button-press-event",
+            lambda _w, _e: guard.update(dragging=True) or False,
         )
-        if device_signatures[kind] == signature:
+        slider.connect("button-release-event", on_release)
+
+        return {
+            "row": row,
+            "mute": mute_button,
+            "slider": slider,
+            "percent": percent_label,
+        }
+
+    app_widgets = {}
+    app_signature = None
+
+    def rebuild_apps(apps):
+        nonlocal app_signature
+        signature = tuple(
+            (app["key"], app["name"], app["media"], app["icon"], app["binary"])
+            for app in apps
+        )
+        if signature == app_signature:
             return
-        device_signatures[kind] = signature
-        for child in box.get_children():
-            box.remove(child)
-        for device_name, description, active_port, ports in devices:
-            is_default = device_name == default_name
-            button = Gtk.Button()
-            button.set_name("volume-device-row")
-            if is_default:
-                button.get_style_context().add_class("active")
-            active_description = next(
-                (desc for pname, desc, _avail in ports if pname == active_port),
-                active_port,
-            )
-            button.set_tooltip_text(
-                " · ".join(
-                    part
-                    for part in (
-                        "Default" if is_default else "",
-                        active_description,
-                    )
-                    if part
-                )
-            )
-            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            icon_label = Gtk.Label(xalign=0.5)
-            icon_label.set_text(device_icon(kind, device_name, description, active_port))
-            icon_label.set_name("volume-device-icon")
-            icon_label.set_size_request(24, -1)
-            name_label = Gtk.Label(xalign=0)
-            name_label.set_text(description)
-            name_label.set_name("volume-device-name")
-            name_label.set_ellipsize(Pango.EllipsizeMode.END)
-            meta_label = Gtk.Label(xalign=1)
-            meta_label.set_text("Default" if is_default else "")
-            meta_label.set_name("volume-device-meta")
-            inner.pack_start(icon_label, False, False, 0)
-            inner.pack_start(name_label, True, True, 0)
-            inner.pack_start(meta_label, False, False, 0)
-            button.add(inner)
-
-            def on_set_default(_button, dev=device_name, was_default=is_default):
-                if not was_default:
-                    set_default(kind, dev)
-                    refresh()
-
-            button.connect("clicked", on_set_default)
-            box.pack_start(button, False, False, 0)
-        for child in box.get_children():
-            child.show_all()
+        app_signature = signature
+        for child in apps_list.get_children():
+            apps_list.remove(child)
+        app_widgets.clear()
+        for app in apps:
+            widgets = make_app_row(app)
+            app_widgets[app["key"]] = widgets
+            apps_list.pack_start(widgets["row"], False, False, 0)
+        apps_list.show_all()
+        apps_scroll.set_visible(bool(apps))
+        apps_empty.set_visible(not apps)
 
     def apply_state(new_state):
         guard["updating"] = True
         try:
-            sink_name.set_text(
-                f"{device_icon('sink', new_state['sink'], new_state['sink_description'], current_port(new_state['sinks'], new_state['sink']))}"
-                f"  {new_state['sink_description']} · default"
-            )
-            source_name.set_text(
-                f"{device_icon('source', new_state['source'], new_state['source_description'], current_port(new_state['sources'], new_state['source']))}"
-                f"  {new_state['source_description']} · default"
-            )
-            sink_slider.set_value(new_state["sink_volume"])
-            source_slider.set_value(new_state["source_volume"])
-            sink_percent.set_text(f"{new_state['sink_volume']}%")
-            source_percent.set_text(f"{new_state['source_volume']}%")
-            sink_mute.set_label(
-                sink_mute_icon(new_state["sink_volume"], new_state["sink_muted"])
-            )
-            source_mute.set_label("󰍭" if new_state["source_muted"] else "󰍬")
-            for button, muted in (
-                (sink_mute, new_state["sink_muted"]),
-                (source_mute, new_state["source_muted"]),
-            ):
-                context = button.get_style_context()
-                if muted:
+            for kind, prefix in (("sink", "sink"), ("source", "source")):
+                section = sections[kind]
+                devices = new_state[f"{prefix}s"]
+                default_name = new_state[prefix]
+                description = new_state[f"{prefix}_description"]
+                active_port = current_port(devices, default_name)
+                section["selector_icon"].set_text(
+                    device_icon(kind, default_name, description, active_port)
+                )
+                section["selector_name"].set_text(description)
+                section["slider"].set_value(new_state[f"{prefix}_volume"])
+                section["percent"].set_text(f"{new_state[f'{prefix}_volume']}%")
+                section["mute"].set_label(
+                    mute_icon(
+                        new_state[f"{prefix}_volume"],
+                        new_state[f"{prefix}_muted"],
+                        source=(kind == "source"),
+                    )
+                )
+                context = section["mute"].get_style_context()
+                if new_state[f"{prefix}_muted"]:
                     context.add_class("muted")
                 else:
                     context.remove_class("muted")
-            rebuild_ports(
-                "sink",
-                new_state["sink"],
-                new_state["sink_ports"],
-                current_port(new_state["sinks"], new_state["sink"]),
-            )
-            rebuild_ports(
-                "source",
-                new_state["source"],
-                new_state["source_ports"],
-                current_port(new_state["sources"], new_state["source"]),
-            )
-            rebuild_devices("sink", new_state["sinks"], new_state["sink"])
-            rebuild_devices("source", new_state["sources"], new_state["source"])
+                rebuild_ports(
+                    kind,
+                    default_name,
+                    new_state[f"{prefix}_ports"],
+                    active_port,
+                )
+                rebuild_device_menu(kind, devices, default_name)
+
+            rebuild_apps(new_state["apps"])
+            for app in new_state["apps"]:
+                widgets = app_widgets.get(app["key"])
+                if widgets is None:
+                    continue
+                widgets["slider"].set_value(app["volume"])
+                widgets["percent"].set_text(f"{app['volume']}%")
+                widgets["mute"].set_label(
+                    mute_icon(app["volume"], app["muted"], source=(app["kind"] == "source-output"))
+                )
+                context = widgets["mute"].get_style_context()
+                if app["muted"]:
+                    context.add_class("muted")
+                else:
+                    context.remove_class("muted")
         finally:
             guard["updating"] = False
+
+    header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    title_label = Gtk.Label(xalign=0)
+    title_label.set_text("Volume")
+    title_label.set_name("volume-title")
+    close_button = Gtk.Button(label="✕")
+    close_button.set_name("volume-nav")
+    close_button.set_valign(Gtk.Align.CENTER)
+    close_button.connect("clicked", lambda button: Gtk.main_quit())
+    header.pack_start(title_label, True, True, 0)
+    header.pack_start(close_button, False, False, 0)
+    content.pack_start(header, False, False, 0)
+
+    def section_block(label_text, widget):
+        block = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        block.pack_start(section_title(label_text), False, False, 0)
+        block.pack_start(widget, False, False, 0)
+        return block
+
+    content.pack_start(section_block("OUTPUT", sections["sink"]["card"]), False, False, 0)
+
+    apps_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    apps_scroll = Gtk.ScrolledWindow()
+    apps_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    apps_scroll.set_propagate_natural_height(True)
+    apps_scroll.set_max_content_height(260)
+    apps_scroll.set_shadow_type(Gtk.ShadowType.NONE)
+    apps_scroll.set_overlay_scrolling(True)
+    apps_scroll.add(apps_list)
+    apps_empty = Gtk.Label(xalign=0)
+    apps_empty.set_text("No applications playing audio")
+    apps_empty.set_name("volume-empty")
+    apps_empty.set_visible(False)
+    apps_block = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    apps_block.pack_start(section_title("APPLICATIONS"), False, False, 0)
+    apps_block.pack_start(apps_scroll, False, False, 0)
+    apps_block.pack_start(apps_empty, False, False, 0)
+    content.pack_start(apps_block, False, False, 0)
+
+    content.pack_start(section_block("INPUT", sections["source"]["card"]), False, False, 0)
 
     def refresh():
         nonlocal state
@@ -560,13 +856,16 @@ def popup():
         #volume-content {
             background: rgb(36, 26, 48);
             border: 1px solid #493455;
-            border-radius: 14px;
-            padding: 16px 18px;
+            border-radius: 16px;
+            padding: 16px;
         }
         #volume-title { color: #ede3f5; font-size: 16px; font-weight: 700; }
-        #volume-section { color: #776387; font-size: 11px; font-weight: 700; margin-top: 4px; }
-        #volume-device { color: #ede3f5; font-size: 13px; }
-        #volume-percent { color: #d2c1f3; font-size: 13px; }
+        #volume-section { color: #776387; font-size: 10px; font-weight: 700; letter-spacing: 1px; }
+        #volume-card {
+            background: #241a30; border: 1px solid #3b2c47;
+            border-radius: 12px; padding: 10px 12px;
+        }
+        #volume-percent, #volume-app-percent { color: #d2c1f3; font-size: 12px; }
         #volume-nav, #volume-mute {
             background: #241a30; color: #b4a3c4; border: 1px solid #493455;
             border-radius: 8px; min-width: 28px; min-height: 28px; padding: 0;
@@ -574,34 +873,58 @@ def popup():
         }
         #volume-nav:hover, #volume-mute:hover { background: #362442; color: #ede3f5; }
         #volume-mute.muted { color: #ff799d; background: #36202c; }
-        #volume-device-row {
-            background: transparent; color: #ede3f5; border: 1px solid transparent;
-            border-radius: 8px; min-height: 34px; padding: 2px 8px;
+        #volume-device-button {
+            background: #1d1427; border: 1px solid #3b2c47;
+            border-radius: 8px; padding: 5px 8px; min-height: 0;
         }
-        #volume-device-row:hover { background: #362442; }
-        #volume-device-row.active { background: #362442; border-color: #cf5aff; }
-        #volume-device-icon { color: #d2c1f3; font-size: 15px; font-family: "Symbols Nerd Font"; }
-        #volume-device-name { color: #ede3f5; font-size: 13px; }
-        #volume-device-meta { color: #776387; font-size: 12px; }
-        #volume-device-row:hover #volume-device-meta { color: #ede3f5; }
-        #volume-device-row.active #volume-device-icon { color: #cf5aff; }
-        #volume-device-row.active #volume-device-name { color: #cf5aff; font-weight: 700; }
-        #volume-device-row.active #volume-device-meta { color: #cf5aff; }
+        #volume-device-button:hover { background: #362442; border-color: #493455; }
+        #volume-device-icon, #volume-device-chevron { color: #b4a3c4; font-family: "Symbols Nerd Font"; font-size: 14px; }
+        #volume-device-name { color: #d2c1f3; font-size: 12px; }
+        #volume-device-button:hover #volume-device-icon,
+        #volume-device-button:hover #volume-device-name,
+        #volume-device-button:hover #volume-device-chevron { color: #ede3f5; }
+        #volume-app {
+            background: #241a30; border: 1px solid #3b2c47;
+            border-radius: 10px; padding: 8px 10px;
+        }
+        #volume-app:hover { border-color: #493455; }
+        #volume-app-icon { color: #d2c1f3; font-family: "Symbols Nerd Font"; font-size: 17px; }
+        #volume-app-name { color: #ede3f5; font-size: 12px; font-weight: 600; }
+        #volume-app-media { color: #776387; font-size: 11px; }
+        #volume-empty { color: #776387; font-size: 12px; padding: 2px 2px 0; }
         #volume-port {
             background: transparent; color: #b4a3c4; border: 1px solid #493455;
-            border-radius: 8px; padding: 4px 8px; font-size: 12px;
+            border-radius: 999px; padding: 2px 9px; min-height: 0; font-size: 11px;
         }
         #volume-port:hover { background: #362442; }
         #volume-port.unavailable { color: #776387; }
         #volume-port.active { color: #cf5aff; border-color: #cf5aff; background: #362442; }
-        #volume-port-label { color: #b4a3c4; font-family: Inter, "Symbols Nerd Font"; font-size: 12px; }
+        #volume-port-label { color: #b4a3c4; font-family: Inter, "Symbols Nerd Font"; font-size: 11px; }
         #volume-port:hover #volume-port-label { color: #ede3f5; }
         #volume-port.unavailable #volume-port-label { color: #776387; }
         #volume-port.active #volume-port-label { color: #cf5aff; }
         #volume-port.unavailable:hover #volume-port-label { color: #ede3f5; }
-        #violet-volume scale trough { background: #241a30; border: 1px solid #493455; border-radius: 8px; min-height: 6px; }
+        #volume-menu { padding: 4px; }
+        #volume-menu-heading { color: #776387; font-size: 10px; font-weight: 700; padding: 2px 8px 4px; letter-spacing: 1px; }
+        #volume-menu-row {
+            background: transparent; color: #ede3f5; border: 1px solid transparent;
+            border-radius: 8px; min-height: 30px; padding: 2px 8px;
+        }
+        #volume-menu-row:hover { background: #362442; }
+        #volume-menu-row.active { background: #362442; }
+        #volume-menu-icon { color: #d2c1f3; font-family: "Symbols Nerd Font"; font-size: 14px; }
+        #volume-menu-name { color: #ede3f5; font-size: 12px; }
+        #volume-menu-check { color: #cf5aff; font-size: 12px; }
+        #volume-menu-row.active #volume-menu-icon,
+        #volume-menu-row.active #volume-menu-name { color: #cf5aff; }
+        popover.volume-popover {
+            background-color: #241a30; border: 1px solid #493455;
+            border-radius: 10px;
+        }
+        #violet-volume scale trough { background: #1d1427; border: 1px solid #3b2c47; border-radius: 8px; min-height: 6px; }
         #violet-volume scale highlight { background: #cf5aff; border-radius: 8px; }
         #violet-volume scale slider { background: #ede3f5; border: none; border-radius: 8px; min-width: 14px; min-height: 14px; }
+        #violet-volume scrolledwindow, #violet-volume viewport { background: transparent; border: none; }
         """
     )
     Gtk.StyleContext.add_provider_for_screen(
@@ -609,7 +932,7 @@ def popup():
     )
 
     window.show_all()
-    apply_state(state)  # after show_all so visibility choices (ports) stick
+    apply_state(state)  # after show_all so visibility choices (ports, apps) stick
     GLib.timeout_add(1000, poll)
     Gtk.main()
     try:
@@ -621,9 +944,6 @@ def popup():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 2 and sys.argv[1] == "popup":
-        sys.exit(popup())
-    if len(sys.argv) == 1:
-        sys.exit(toggle())
-    print(__doc__, file=sys.stderr)
-    sys.exit(2)
+    if sys.argv[1:] == ["popup"]:
+        raise SystemExit(popup())
+    raise SystemExit(toggle())
