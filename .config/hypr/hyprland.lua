@@ -224,6 +224,17 @@ hl.window_rule({
 	move = "(monitor_w-1060) 65",
 })
 
+-- Picture-in-picture video: float above other windows on every workspace, so
+-- the video stays visible while working. Move it with the mouse or
+-- SUPER+SHIFT+arrow keys.
+hl.window_rule({
+	name = "picture-in-picture",
+	match = { title = "^(Picture-in-[Pp]icture)$" },
+	float = true,
+	pin = true,
+	keep_aspect_ratio = true,
+})
+
 hl.on("hyprland.start", function()
 	hl.exec_cmd(home .. "/.scripts/hypr-session.sh")
 end)
