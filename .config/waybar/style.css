@@ -52,5 +52,5 @@ tooltip label { color: #ede3f5; padding: 6px; }
 #custom-capslock.active { color: #cf5aff; background: #362442; border-radius: 8px; box-shadow: inset 0 -2px #cf5aff; }
 *:hover > #custom-ticktick, box:hover > #custom-ticktick, eventbox:hover > #custom-ticktick, #custom-ticktick:hover { color: #ede3f5; background: #241a30; border-radius: 8px; }
 #custom-ticktick.stale { color: #776387; }
-/* Highlight the existing notification control during focus mode. */
-#custom-notification.focus { color: #cf5aff; background: #362442; border-radius: 8px; box-shadow: inset 0 -2px #cf5aff; }
+/* Highlight the existing notification control in red during focus mode. */
+#custom-notification.focus { color: #ff799d; background: #36202c; border-radius: 8px; box-shadow: inset 0 -2px #ff799d; }

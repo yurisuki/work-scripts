@@ -27,7 +27,7 @@
 - Notifications: the bell and count turn purple as soon as one notification is
   pending, and stay lavender when there are none.
 - Work mode: Super+Ctrl+F enables DND and prevents idle locking/blanking.
-  It also adds an underline and panel behind the notification icon.
+  It also turns the notification icon red with an underline and panel behind it.
   Hover it for focus status; its normal notification count and click actions remain available.
   Turning it off restores the earlier DND state.
 
