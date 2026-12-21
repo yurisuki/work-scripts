@@ -705,6 +705,7 @@ def popup():
 
     def rebuild_ports(kind, device_name, ports, active_port):
         box = sections[kind]["ports"]
+        ports = [port for port in ports if port[2] is not False]
         box.set_visible(len(ports) > 1)
         signature = (device_name, active_port, tuple(ports))
         if port_signatures[kind] == signature:
@@ -714,17 +715,13 @@ def popup():
             box.remove(child)
         if len(ports) < 2 or not device_name:
             return
-        for port_name, port_description, available in ports:
+        for port_name, port_description, _available in ports:
             button = Gtk.Button()
             button.set_name("volume-port")
             context = button.get_style_context()
             if port_name == active_port:
                 context.add_class("active")
-            if available is False:
-                context.add_class("unavailable")
-            button.set_tooltip_text(
-                port_name + (" (not available)" if available is False else "")
-            )
+            button.set_tooltip_text(port_name)
             label = Gtk.Label(xalign=0)
             label.set_name("volume-port-label")
             label.set_text(
@@ -1049,13 +1046,10 @@ def popup():
             border-radius: 999px; padding: 2px 9px; min-height: 0; font-size: 11px;
         }
         #volume-port:hover { background: #362442; }
-        #volume-port.unavailable { color: #776387; }
         #volume-port.active { color: #cf5aff; border-color: #cf5aff; background: #362442; }
         #volume-port-label { color: #b4a3c4; font-family: Inter, "Symbols Nerd Font"; font-size: 11px; }
         #volume-port:hover #volume-port-label { color: #ede3f5; }
-        #volume-port.unavailable #volume-port-label { color: #776387; }
         #volume-port.active #volume-port-label { color: #cf5aff; }
-        #volume-port.unavailable:hover #volume-port-label { color: #ede3f5; }
         #volume-menu { padding: 4px; }
         #volume-menu-heading { color: #776387; font-size: 10px; font-weight: 700; padding: 2px 8px 4px; letter-spacing: 1px; }
         #volume-menu-row {
