@@ -59,7 +59,6 @@
     "buttons-grid",
     "volume",
     "mpris",
-    "inhibitors",
     "notifications"
   ],
   "widget-config": {
@@ -88,10 +87,6 @@
       "blacklist": [
         "^org\\.mpris\\.MediaPlayer2\\.brave"
       ]
-    },
-    "inhibitors": {
-      "text": "Inhibitors",
-      "clear-all-button": false
     },
     "notifications": {
       "vexpand": true

@@ -33,14 +33,6 @@ def set_dnd(enabled):
     run('swaync-client', '-dn' if enabled else '-df', '-sw')
 
 
-def swaync_inhibitor(add):
-    """Register focus mode with SwayNC so its inhibitors widget can list it."""
-    subprocess.run(
-        ['swaync-client', '-Ia' if add else '-Ir', 'violet-focus', '-sw'],
-        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
-    )
-
-
 def notify_state(enabled):
     subprocess.run([
         str(Path.home() / '.scripts/hypr-osd.py'), 'focus', '100' if enabled else '0',
@@ -80,7 +72,6 @@ def main():
         enabled = saved['manual'] or saved['fullscreen'] or saved['inhibit']
         if not enabled and was_active:
             run('systemctl', '--user', 'stop', UNIT)
-            swaync_inhibitor(False)
             previous = saved.get('dnd', False)
             if touch_dnd:
                 set_dnd(previous)
@@ -102,12 +93,10 @@ def main():
                     '--property=PartOf=graphical-session.target',
                     'systemd-inhibit', '--what=idle', '--who=Violet Night', '--why=Work mode',
                     '--mode=block', 'sleep', 'infinity')
-                swaync_inhibitor(True)
                 if touch_dnd:
                     set_dnd(True)
             except Exception:
                 subprocess.run(['systemctl', '--user', 'stop', UNIT, NOTIFICATIONS_UNIT], check=False)
-                swaync_inhibitor(False)
                 if touch_dnd:
                     subprocess.run(['swaync-client', '-dn' if previous else '-df', '-sw'], check=False)
                 state.unlink(missing_ok=True)
