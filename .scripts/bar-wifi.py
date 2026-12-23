@@ -575,6 +575,7 @@ def popup():
     title_label.set_text("Wi-Fi")
     title_label.set_name("wifi-title")
     radio_button = nav_button("󰖩", "Turn Wi-Fi off")
+    radio_button.get_style_context().add_class("wifi-radio")
     rescan_button = nav_button("↻", "Rescan networks")
     saved_button = nav_button("\U000f00c0", "Saved networks")
     close_button = nav_button("✕", "Close")
@@ -1244,6 +1245,7 @@ def popup():
         #wifi-nav:hover, #wifi-disconnect:hover { background: #362442; color: #ede3f5; }
         #wifi-nav.active { color: #cf5aff; border-color: #cf5aff; }
         #wifi-nav.forget:hover { color: #ff799d; background: #36202c; }
+        #wifi-nav.wifi-radio > label { margin-top: -1px; margin-left: -3px; }
         #wifi-disconnect { font-family: Inter, "JetBrainsMono Nerd Font"; font-size: 13px; }
         .wifi-row {
             background: transparent; color: #ede3f5; border: none;
