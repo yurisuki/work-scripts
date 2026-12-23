@@ -24,6 +24,7 @@ RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
 PIDFILE = RUNTIME / "violet-weather.pid"
 VOLUME_PIDFILE = RUNTIME / "violet-volume.pid"
 WIFI_PIDFILE = RUNTIME / "violet-wifi.pid"
+TICKTICK_PIDFILE = RUNTIME / "violet-ticktick.pid"
 CACHE = Path.home() / ".cache/waybar/weather.json"
 
 MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -108,6 +109,9 @@ def toggle():
     wifi = _popup_pid(WIFI_PIDFILE, b"bar-wifi")
     if wifi is not None:
         _kill(wifi)
+    ticktick = _popup_pid(TICKTICK_PIDFILE, b"bar-ticktick-popup")
+    if ticktick is not None:
+        _kill(ticktick)
     subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), "popup"],
         stdout=subprocess.DEVNULL,

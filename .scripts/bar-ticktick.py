@@ -3,6 +3,7 @@
 import html
 import json
 import os
+from datetime import datetime
 from pathlib import Path
 import tomllib
 from urllib.error import URLError
@@ -14,19 +15,33 @@ def inbox_tasks(tasks):
             and str(task.get('projectId', '')).startswith('inbox')]
 
 
+def is_overdue(task):
+    raw = task.get('dueDate') or task.get('startDate') or ''
+    for fmt in ('%Y-%m-%dT%H:%M:%S.%f%z', '%Y-%m-%dT%H:%M:%S%z'):
+        try:
+            due = datetime.strptime(raw, fmt).astimezone()
+            return due.date() < datetime.now().date()
+        except ValueError:
+            continue
+    return False
+
+
 def render(tasks, stale=False):
     tasks = inbox_tasks(tasks)
     if not tasks:
         return {'text': '', 'tooltip': '', 'class': 'empty'}
+    overdue = sum(1 for task in tasks if is_overdue(task))
     lines = [f'TickTick Inbox · {len(tasks)} open tasks']
+    if overdue:
+        lines.append(f'{overdue} overdue')
     if stale:
         lines.append('Cached data · open TickTick TUI to check sync/sign-in')
     lines.extend('• ' + str(task.get('title', 'Untitled')).replace('\n', ' ') for task in tasks[:10])
     if len(tasks) > 10:
         lines.append(f'… and {len(tasks) - 10} more')
+    css_class = 'stale' if stale else 'inbox'
     return {'text': f'  {len(tasks)}', 'tooltip': html.escape('\n'.join(lines)),
-            'class': 'stale' if stale else 'inbox'}
-
+            'class': css_class}
 
 def main():
     config = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'ttui'

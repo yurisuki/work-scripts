@@ -55,7 +55,8 @@
     "format": "{text}",
     "interval": 60,
     "signal": 10,
-    "on-click": "kitty -e ~/.local/bin/ttui",
+    "on-click": "~/.scripts/bar-ticktick-popup.py",
+    "on-click-right": "kitty -e ~/.local/bin/ttui",
     "escape": false
   },
   "hyprland/window": {

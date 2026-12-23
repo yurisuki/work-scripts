@@ -21,6 +21,7 @@ RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
 PIDFILE = RUNTIME / "violet-volume.pid"
 WEATHER_PIDFILE = RUNTIME / "violet-weather.pid"
 WIFI_PIDFILE = RUNTIME / "violet-wifi.pid"
+TICKTICK_PIDFILE = RUNTIME / "violet-ticktick.pid"
 
 # Client name of the popup's own microphone level meter, filtered from the
 # application list (it is the popup listening, not an app).
@@ -75,6 +76,9 @@ def toggle():
     wifi = _popup_pid(WIFI_PIDFILE, b"bar-wifi")
     if wifi is not None:
         _kill(wifi)
+    ticktick = _popup_pid(TICKTICK_PIDFILE, b"bar-ticktick-popup")
+    if ticktick is not None:
+        _kill(ticktick)
     subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), "popup"],
         stdout=subprocess.DEVNULL,
