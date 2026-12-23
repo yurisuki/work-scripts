@@ -617,7 +617,7 @@ def popup():
             background-image: linear-gradient(160deg, #2b1e3c, #191021);
             border: 1px solid #493455;
             border-radius: 16px;
-            padding: 18px 20px;
+            padding: 16px;
         }
         #weather-location { color: #ede3f5; font-size: 16px; font-weight: 700; }
         #weather-nav {

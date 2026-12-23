@@ -1225,10 +1225,10 @@ def popup():
         b"""
         #violet-wifi { background: transparent; font-family: Inter, "JetBrainsMono Nerd Font"; }
         #wifi-content {
-            background: rgb(36, 26, 48);
+            background-image: linear-gradient(160deg, #2b1e3c, #191021);
             border: 1px solid #493455;
-            border-radius: 14px;
-            padding: 16px 18px;
+            border-radius: 16px;
+            padding: 16px;
         }
         #wifi-title { color: #ede3f5; font-size: 16px; font-weight: 700; }
         #wifi-section { color: #776387; font-size: 11px; font-weight: 700; margin-top: 4px; }

@@ -389,10 +389,10 @@ def popup():
         b"""
         #violet-calendar { background: transparent; font-family: Inter, "JetBrainsMono Nerd Font"; }
         #calendar-content {
-            background: rgb(36, 26, 48);
+            background-image: linear-gradient(160deg, #2b1e3c, #191021);
             border: 1px solid #493455;
-            border-radius: 14px;
-            padding: 16px 18px;
+            border-radius: 16px;
+            padding: 16px;
         }
         #calendar-month { color: #ede3f5; font-size: 16px; font-weight: 700; }
         #calendar-nav {

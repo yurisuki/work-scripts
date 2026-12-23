@@ -1227,7 +1227,7 @@ def popup():
         b"""
         #violet-volume { background: transparent; font-family: Inter, "JetBrainsMono Nerd Font"; }
         #volume-content {
-            background: rgb(36, 26, 48);
+            background-image: linear-gradient(160deg, #2b1e3c, #191021);
             border: 1px solid #493455;
             border-radius: 16px;
             padding: 16px;
