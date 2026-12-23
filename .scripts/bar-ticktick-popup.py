@@ -313,14 +313,29 @@ def popup():
     add_box.pack_start(add_entry, True, True, 0)
     content.pack_start(add_box, False, False, 0)
 
-    def on_entry_focus(_widget, _event):
+    def focus_entry():
         GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+        add_entry.grab_focus()
+
+    def on_entry_press(_widget, _event):
+        focus_entry()
+        return False
 
     def on_entry_unfocus(_widget, _event):
         GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.NONE)
 
-    add_entry.connect("focus-in-event", on_entry_focus)
+    def on_entry_key(_widget, event):
+        if event.keyval == Gdk.KEY_Escape:
+            if add_entry.get_text():
+                add_entry.set_text("")
+            else:
+                Gtk.main_quit()
+            return True
+        return False
+
+    add_entry.connect("button-press-event", on_entry_press)
     add_entry.connect("focus-out-event", on_entry_unfocus)
+    add_entry.connect("key-press-event", on_entry_key)
 
     # ── Task list ───────────────────────────────────────────────────────
     list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -579,7 +594,7 @@ def popup():
     set_footer("cached · refreshing…" if state["tasks"] else "")
     window.show_all()
     refresh()
-    add_entry.grab_focus()
+    focus_entry()
     Gtk.main()
     try:
         if PIDFILE.read_text().strip() == str(os.getpid()):
